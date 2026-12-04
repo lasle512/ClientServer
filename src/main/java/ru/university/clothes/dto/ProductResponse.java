@@ -1,5 +1,6 @@
 package ru.university.clothes.dto;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 
 public record ProductResponse(
@@ -9,8 +10,9 @@ public record ProductResponse(
     String categoryName,
     Long supplierId,
     String supplierName,
-    int price,
+    BigDecimal purchasePrice,
     int stockQuantity,
+    int minStockQuantity,
     LocalDate lastRestockedAt,
     String photoUrl
 ) {

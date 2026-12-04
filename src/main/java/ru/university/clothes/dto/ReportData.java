@@ -1,7 +1,11 @@
 package ru.university.clothes.dto;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
-public record ReportData(String reportId, String status, LocalDateTime generatedAt,
-                         int total, List<ProductReportRow> products) {}
+import ru.university.clothes.model.StockReport.Status;
+import ru.university.clothes.model.StockReportType;
+
+public record ReportData(String reportId, Status status, StockReportType type, LocalDate periodFrom,
+                         LocalDate periodTo, LocalDateTime generatedAt, int total, List<StockReportRow> products) {}

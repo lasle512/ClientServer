@@ -1,4 +1,7 @@
 package ru.university.clothes.model;
+
+import java.math.BigDecimal;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
@@ -38,6 +41,6 @@ public class SaleItem {
     @Column (nullable = false)
     private int quantity;
 
-    @Column (nullable = false)
-    private int priceAtSaleTime;
+    @Column(nullable = false, precision = 19, scale = 2)
+    private BigDecimal priceAtSaleTime;
 }

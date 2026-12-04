@@ -7,7 +7,11 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
@@ -16,6 +20,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentMatchers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
@@ -51,6 +56,9 @@ class ClothesServiceTest {
     @Mock
     private ProductCatalogCache cache;
 
+    @Spy
+    private Clock clock = Clock.fixed(Instant.parse("2026-11-01T10:00:00Z"), ZoneOffset.UTC);
+
     @InjectMocks
     private ClothesService service;
 
@@ -58,7 +66,8 @@ class ClothesServiceTest {
     void searchMapsPageAndPreservesPagination() {
         var pageable = PageRequest.of(1, 1, Sort.by("title"));
         var coat = Product.builder().id(3L).title("Coat").category(category).supplier(supplier)
-                .price(120).stockQuantity(4).lastRestockedAt(RESTOCKED).photoUrl("/product-photos/coat.png").build();
+                .purchasePrice(new BigDecimal("120.00")).stockQuantity(4).minStockQuantity(3)
+                .lastRestockedAt(RESTOCKED).photoUrl("/product-photos/coat.png").build();
         when(products.findAll(ArgumentMatchers.<Specification<Product>>any(), eq(pageable)))
                 .thenReturn(new PageImpl<>(List.of(coat), pageable, 3));
 
@@ -67,7 +76,7 @@ class ClothesServiceTest {
         assertThat(result.getPageable()).isEqualTo(pageable);
         assertThat(result.getTotalElements()).isEqualTo(3);
         assertThat(result.getContent()).containsExactly(new ProductResponse(
-                3L, "Coat", 1L, "Coats", 2L, "Supplier", 120, 4, RESTOCKED, coat.getPhotoUrl()));
+                3L, "Coat", 1L, "Coats", 2L, "Supplier", new BigDecimal("120.00"), 4, 3, RESTOCKED, coat.getPhotoUrl()));
     }
 
     @Test
@@ -80,10 +89,10 @@ class ClothesServiceTest {
             return product;
         });
 
-        ProductResponse created = service.create(new ProductRequest("Coat", 1L, 2L, 120, 4, RESTOCKED));
+        ProductResponse created = service.create(new ProductRequest("Coat", 1L, 2L, new BigDecimal("120.00"), 3));
 
         assertThat(created).isEqualTo(new ProductResponse(
-                3L, "Coat", 1L, "Coats", 2L, "Supplier", 120, 4, RESTOCKED, null));
+                3L, "Coat", 1L, "Coats", 2L, "Supplier", new BigDecimal("120.00"), 0, 3, null, null));
         verify(cache).invalidate();
     }
 

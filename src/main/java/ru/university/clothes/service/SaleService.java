@@ -1,8 +1,8 @@
 package ru.university.clothes.service;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -11,29 +11,25 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import ru.university.clothes.dto.SaleItemRequest;
 import ru.university.clothes.dto.SaleItemResponse;
 import ru.university.clothes.dto.SaleRequest;
 import ru.university.clothes.dto.SaleResponse;
-import ru.university.clothes.model.Product;
+import ru.university.clothes.dto.StockMovementRequest;
 import ru.university.clothes.model.Sale;
 import ru.university.clothes.model.SaleItem;
 import ru.university.clothes.model.Store;
-import ru.university.clothes.repository.ProductRepository;
+import ru.university.clothes.model.StockMovementType;
 import ru.university.clothes.repository.SaleRepository;
 import ru.university.clothes.repository.StoreRepository;
 import ru.university.clothes.repository.spec.SaleSpecifications;
 
-@Slf4j
 @Service 
 @RequiredArgsConstructor
 public class SaleService {
 
     private final SaleRepository repository;
     private final StoreRepository storeRepository;
-    private final ProductRepository productRepository;
-    private final ProductCatalogCache productCatalogCache;
+    private final StockMovementService movements;
 
     @Transactional (readOnly = true)
     public Page<SaleResponse> search(Long storeId, LocalDateTime from, LocalDateTime to, Pageable pageable) {
@@ -52,45 +48,26 @@ public class SaleService {
      * исключение откатывает всю транзакцию: ни продажа, ни списания не сохраняются.
      */
     @Transactional
-    public SaleResponse create(SaleRequest request) {
+    public SaleResponse create(SaleRequest request, String username) {
         Store store = storeRepository.findById(request.storeId()).orElseThrow(
             () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Store not found"));
 
+        var movement = movements.record(StockMovementType.ISSUE, request.items().stream()
+                .map(item -> new StockMovementRequest.Item(item.productId(), item.quantity())).toList(), username);
         Sale sale = Sale.builder()
             .store(store)
-            .soldAt(LocalDateTime.now())
+            .soldAt(movement.getOccurredAt())
             .cashier(request.cashier())
             .build();
 
-        for (SaleItemRequest itemRequest : request.items()) {
-            Product product = productRepository.findByIdForUpdate(itemRequest.productId()).orElseThrow(
-                () -> new ResponseStatusException(HttpStatus.NOT_FOUND,
-                    "Product not found: " + itemRequest.productId()));
-
-            if (product.getStockQuantity() < itemRequest.quantity()) {
-                throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Not enough stock for product " + product.getId()
-                    + ": requested " + itemRequest.quantity() + ", available " + product.getStockQuantity());
-            }
-            product.setStockQuantity(product.getStockQuantity() - itemRequest.quantity());
-
+        for (var item : movement.getItems()) {
             sale.addItem(SaleItem.builder()
-                .product(product)
-                .quantity(itemRequest.quantity())
-                .priceAtSaleTime(product.getPrice())
+                .product(item.getProduct())
+                .quantity(item.getQuantity())
+                .priceAtSaleTime(item.getProduct().getPurchasePrice())
                 .build());
         }
-
-        Sale saved = repository.save(sale);
-        productCatalogCache.invalidate();
-        saved.getItems().stream()
-            .map(SaleItem::getProduct)
-            .distinct()
-            .filter(product -> product.getStockQuantity() < 5) // Assuming 5 is the low stock threshold
-            .forEach(product -> log.warn("Low stock: product {} '{}' has {} left",
-                product.getId(), product.getTitle(), product.getStockQuantity()));
-
-        return toResponse(saved);
+        return toResponse(repository.save(sale));
     }
 
     private SaleResponse toResponse(Sale sale) {
@@ -102,9 +79,9 @@ public class SaleService {
                 item.getQuantity(),
                 item.getPriceAtSaleTime()))
             .toList();
-        int total = sale.getItems().stream()
-            .mapToInt(item -> item.getQuantity() * item.getPriceAtSaleTime())
-            .sum();
+        BigDecimal total = sale.getItems().stream()
+            .map(item -> item.getPriceAtSaleTime().multiply(BigDecimal.valueOf(item.getQuantity())))
+            .reduce(BigDecimal.ZERO, BigDecimal::add);
         return new SaleResponse(
             sale.getId(),
             sale.getStore().getId(),

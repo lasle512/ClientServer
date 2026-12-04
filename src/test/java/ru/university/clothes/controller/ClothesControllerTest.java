@@ -12,7 +12,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import java.time.LocalDate;
+import java.math.BigDecimal;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.Page;
@@ -57,8 +57,8 @@ class ClothesControllerTest {
         mvc.perform(post("/api/products")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"title":"", "categoryId":1, "supplierId":2, "price":120,
-                                 "stockQuantity":-1, "lastRestockedAt":"2026-11-01"}
+                                {"title":"", "categoryId":1, "supplierId":2, "purchasePrice":120.00,
+                                 "minStockQuantity":-1}
                                 """))
                 .andExpect(status().isBadRequest());
 
@@ -70,12 +70,12 @@ class ClothesControllerTest {
         mvc.perform(put("/api/products/3")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"title":"Coat", "categoryId":1, "supplierId":2, "price":120,
-                                 "stockQuantity":4, "lastRestockedAt":"2026-11-01"}
+                                {"title":"Coat", "categoryId":1, "supplierId":2, "purchasePrice":120.00,
+                                 "minStockQuantity":4}
                                 """))
                 .andExpect(status().isOk());
 
-        verify(products).update(new ProductRequest("Coat", 1L, 2L, 120, 4, LocalDate.of(2026, 11, 1)), 3L);
+        verify(products).update(new ProductRequest("Coat", 1L, 2L, new BigDecimal("120.00"), 4), 3L);
 
         mvc.perform(delete("/api/products/3")).andExpect(status().isNoContent());
         verify(products).delete(3L);

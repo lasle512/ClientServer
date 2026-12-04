@@ -1,8 +1,10 @@
 package ru.university.clothes.report;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
+import java.time.Clock;
+import java.time.LocalDateTime;
 
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,24 +25,26 @@ public class EquipmentRowImporter {
     private final CategoryRepository categoryRepository;
     private final SupplierRepository supplierRepository;
     private final ProductCatalogCache productCatalogCache;
+    private final Clock clock;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-        public void importRow(String title, String categoryName, String supplierName, String contact_info,
-                        Integer price, Integer stockQuantity, LocalDate lastRestockedAt) {
+    @CacheEvict(cacheNames = "categories", key = "'all'")
+    public void importRow(String title, String categoryName, String supplierName, String contactInfo,
+                          BigDecimal purchasePrice, int minStockQuantity) {
         Supplier supplier = supplierRepository.findByName(supplierName).orElseGet(
                 () -> supplierRepository.save(
                         Supplier.builder().name(supplierName)
-                        .contactInfo(contact_info)
+                        .contactInfo(contactInfo)
                         .build()));
         Category category = categoryRepository.findByName(categoryName).orElseGet(
                 () -> categoryRepository.save(
                         Category.builder().name(categoryName).build()));
         repository.save(Product.builder()
                 .title(title).category(category)
-                .supplier(supplier).price(price)
-                .stockQuantity(stockQuantity)
-                .lastRestockedAt(lastRestockedAt)
+                .supplier(supplier).purchasePrice(purchasePrice)
+                .minStockQuantity(minStockQuantity)
+                .createdAt(LocalDateTime.now(clock))
                 .build());
         productCatalogCache.invalidate();
-        }
+    }
 }

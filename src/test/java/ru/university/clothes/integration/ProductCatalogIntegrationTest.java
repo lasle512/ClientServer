@@ -11,12 +11,17 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.io.ByteArrayInputStream;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
+import java.util.zip.ZipInputStream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,11 +43,19 @@ import org.springframework.web.context.WebApplicationContext;
 
 import ru.university.clothes.dto.ProductRequest;
 import ru.university.clothes.model.Category;
+import ru.university.clothes.model.StockMovement;
+import ru.university.clothes.model.StockMovementType;
+import ru.university.clothes.model.StockReportType;
 import ru.university.clothes.model.Store;
 import ru.university.clothes.model.Supplier;
+import ru.university.clothes.model.User;
 import ru.university.clothes.repository.CategoryRepository;
+import ru.university.clothes.repository.ProductRepository;
+import ru.university.clothes.repository.StockMovementRepository;
 import ru.university.clothes.repository.StoreRepository;
 import ru.university.clothes.repository.SupplierRepository;
+import ru.university.clothes.repository.UserRepository;
+import ru.university.clothes.report.ReportStore;
 import ru.university.clothes.service.ClothesService;
 import ru.university.clothes.service.ProductCatalogCache;
 import tools.jackson.databind.ObjectMapper;
@@ -71,6 +84,21 @@ class ProductCatalogIntegrationTest {
     private StoreRepository stores;
 
     @Autowired
+    private UserRepository users;
+
+    @Autowired
+    private StockMovementRepository movements;
+
+    @Autowired
+    private ProductRepository products;
+
+    @Autowired
+    private ReportStore reports;
+
+    @Autowired
+    private Clock clock;
+
+    @Autowired
     private CacheManager cacheManager;
 
     @Autowired
@@ -89,11 +117,13 @@ class ProductCatalogIntegrationTest {
 
     @BeforeEach
     void createReferences() {
+        prefix = UUID.randomUUID().toString();
+        String employee = prefix + "-employee";
+        users.save(User.builder().username(employee).password("unused").build());
         mvc = MockMvcBuilders.webAppContextSetup(context)
                 .apply(springSecurity())
-                .defaultRequest(get("/").with(user("catalog-test")))
+                .defaultRequest(get("/").with(user(employee)))
                 .build();
-        prefix = UUID.randomUUID().toString();
         category = categories.save(Category.builder().name(prefix + " category").build());
         supplier = suppliers.save(Supplier.builder().name(prefix + " supplier").contactInfo("test").build());
     }
@@ -134,7 +164,7 @@ class ProductCatalogIntegrationTest {
 
         mvc.perform(put("/api/products/{id}", coat)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(product("Updated coat", 3))))
+                        .content(json.writeValueAsString(product("Updated coat"))))
                 .andExpect(status().isOk());
         assertThat(cache().get(SimpleKey.EMPTY)).isNull();
         expectAvailable(coat, "title", prefix + " Updated coat");
@@ -153,8 +183,10 @@ class ProductCatalogIntegrationTest {
                 .andExpect(status().isOk());
         expectAvailable(coat, "supplierName", supplierName);
 
-        mvc.perform(delete("/api/products/{id}", coat)).andExpect(status().isNoContent());
-        expectUnavailable(coat);
+        mvc.perform(delete("/api/products/{id}", coat)).andExpect(status().isConflict());
+        long empty = createProduct("Empty", 0);
+        mvc.perform(delete("/api/products/{id}", empty)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/products/{id}", empty)).andExpect(status().isNotFound());
     }
 
     @Test
@@ -176,18 +208,19 @@ class ProductCatalogIntegrationTest {
 
         String importedTitle = prefix + " Imported";
         String csv = """
-                title,categoryName,supplierName,contact_info,Price,stockQuantity,lastRestockedAt
+                title,categoryName,supplierName,contactInfo,purchasePrice,minStockQuantity
                 broken row
-                %s,%s,%s,test,150,1,2026-11-01
+                %s,%s,%s,test,150.25,1
                 """.formatted(importedTitle, category.getName(), supplier.getName());
         mvc.perform(multipart("/api/products/import")
                         .file(new MockMultipartFile("file", "products.csv", "text/csv", csv.getBytes(StandardCharsets.UTF_8))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.imported").value(1))
                 .andExpect(jsonPath("$.failed").value(1));
-        mvc.perform(get("/api/products/available"))
+        mvc.perform(get("/api/products").param("title", importedTitle))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[?(@.title == '%s')].stockQuantity", importedTitle).value(1));
+                .andExpect(jsonPath("$.content[0].stockQuantity").value(0))
+                .andExpect(jsonPath("$.content[0].purchasePrice").value(150.25));
     }
 
     @Test
@@ -199,7 +232,7 @@ class ProductCatalogIntegrationTest {
         Object cached = cache().get(SimpleKey.EMPTY).get();
 
         transactions.executeWithoutResult(transaction -> {
-            clothesService.update(product("Uncommitted", 1), coat);
+            clothesService.update(product("Uncommitted"), coat);
             assertThat(clothesService.findAvailable())
                     .anySatisfy(item -> {
                         assertThat(item.id()).isEqualTo(coat);
@@ -223,20 +256,135 @@ class ProductCatalogIntegrationTest {
                 .andExpect(status().isCreated());
         assertThat(cache().get(SimpleKey.EMPTY)).isNull();
         expectUnavailable(coat);
+        mvc.perform(get("/api/stock-movements").param("productId", Long.toString(coat)).param("type", "ISSUE"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].items[0].quantity").value(1));
     }
 
-    private ProductRequest product(String title, int stock) {
-        return new ProductRequest(prefix + " " + title, category.getId(), supplier.getId(), 120, stock,
-                LocalDate.of(2026, 11, 1));
+    @Test
+    void recordsEmployeeAndRollsBackAnInvalidIssue() throws Exception {
+        long product = createProduct("Adapter", 4);
+        long empty = createProduct("Cable", 0);
+
+        mvc.perform(post("/api/stock-movements").contentType(MediaType.APPLICATION_JSON).content("""
+                {"type":"ISSUE","items":[{"productId":%d,"quantity":1},{"productId":%d,"quantity":1}]}
+                """.formatted(product, empty))).andExpect(status().isConflict());
+        expectAvailable(product, "stockQuantity", 4);
+
+        mvc.perform(get("/api/stock-movements").param("productId", Long.toString(product)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].type").value("RECEIPT"))
+                .andExpect(jsonPath("$.content[0].employee").value(prefix + "-employee"));
+
+        mvc.perform(post("/api/stock-movements").contentType(MediaType.APPLICATION_JSON).content("""
+                {"type":"ISSUE","items":[{"productId":%d,"quantity":0}]}
+                """.formatted(product))).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/products/{id}", product))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.lastRestockedAt").value(LocalDate.now(clock).toString()));
+    }
+
+    @Test
+    void reportUsesOpeningBalanceAndExportsSavedRows() throws Exception {
+        long product = createProduct("Display & USB", 0);
+        long noIssues = createProduct("Headphones", 0);
+        long empty = createProduct("Out of stock", 0);
+        LocalDate today = LocalDate.now(clock);
+        historicalMovement(product, StockMovementType.RECEIPT, 10, today.minusDays(9));
+        historicalMovement(product, StockMovementType.RECEIPT, 4, today.minusDays(5));
+        historicalMovement(product, StockMovementType.ISSUE, 6, today.minusDays(2));
+        historicalMovement(noIssues, StockMovementType.RECEIPT, 2, today.minusDays(1));
+
+        String weekly = reports.request(StockReportType.STOCK_MOVEMENT, today.minusDays(7), today.minusDays(1),
+                today.atStartOfDay(), null).reportId();
+        assertThat(reports.generate(weekly)).isTrue();
+        assertThat(reports.generate(weekly)).isFalse();
+        var saved = reports.find(Long.parseLong(weekly)).orElseThrow().products().stream()
+                .filter(row -> row.productId().equals(product)).findFirst().orElseThrow();
+        assertThat(saved.openingStock()).isEqualTo(10);
+        assertThat(saved.received()).isEqualTo(4);
+        assertThat(saved.issued()).isEqualTo(6);
+        assertThat(saved.stockQuantity()).isEqualTo(8);
+
+        String inactive = reports.request(StockReportType.NO_ISSUES, today.minusDays(30), today.minusDays(1),
+                today.atStartOfDay(), null).reportId();
+        assertThat(reports.generate(inactive)).isTrue();
+        assertThat(reports.find(Long.parseLong(inactive)).orElseThrow().products()).extracting("productId")
+                .contains(noIssues).doesNotContain(product);
+
+        String levels = reports.request(StockReportType.STOCK_LEVELS, today, today,
+                LocalDateTime.now(clock).plusSeconds(1), null).reportId();
+        assertThat(reports.generate(levels)).isTrue();
+        mvc.perform(get("/api/reports/{id}", levels))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.products[?(@.productId == %d)].stockStatus", noIssues).value("LOW"))
+                .andExpect(jsonPath("$.products[?(@.productId == %d)].stockStatus", empty).value("OUT_OF_STOCK"));
+
+        mvc.perform(get("/api/reports").param("type", "STOCK_MOVEMENT").param("from", today.minusDays(2).toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content[0].reportId").value(weekly));
+        mvc.perform(get("/api/reports/{id}", weekly))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"));
+        byte[] workbook = mvc.perform(get("/api/reports/{id}/export", weekly).param("format", "xlsx"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(workbook))) {
+            for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                if (entry.getName().equals("xl/worksheets/sheet1.xml")) {
+                    assertThat(new String(zip.readAllBytes(), StandardCharsets.UTF_8))
+                            .contains("Display &amp; USB", "Начальный остаток");
+                    return;
+                }
+            }
+        }
+        throw new AssertionError("XLSX worksheet missing");
+    }
+
+    @Test
+    void forecastsFromIssuesInCompletedDays() throws Exception {
+        long product = createProduct("Monitor", 9);
+        LocalDate today = LocalDate.now(clock);
+        historicalMovement(product, StockMovementType.ISSUE, 3, today.minusDays(1));
+
+        mvc.perform(get("/api/products/{id}/stock-forecast", product).param("days", "3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dailyIssueRate").value(1))
+                .andExpect(jsonPath("$.estimatedStockoutDate").value(today.plusDays(6).toString()));
+    }
+
+    private void historicalMovement(long productId, StockMovementType type, int quantity, LocalDate day) {
+        transactions.executeWithoutResult(transaction -> {
+            var product = products.findByIdForUpdate(productId).orElseThrow();
+            LocalDateTime occurredAt = day.atTime(12, 0);
+            if (product.getCreatedAt().isAfter(occurredAt)) {
+                product.setCreatedAt(occurredAt);
+            }
+            product.setStockQuantity(product.getStockQuantity() + (type == StockMovementType.RECEIPT ? quantity : -quantity));
+            StockMovement movement = new StockMovement(type, occurredAt, null);
+            movement.addItem(product, quantity);
+            movements.save(movement);
+        });
+    }
+
+    private ProductRequest product(String title) {
+        return new ProductRequest(prefix + " " + title, category.getId(), supplier.getId(), new BigDecimal("120.25"), 5);
     }
 
     private long createProduct(String title, int stock) throws Exception {
         String response = mvc.perform(post("/api/products")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(product(title, stock))))
+                        .content(json.writeValueAsString(product(title))))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        return json.readTree(response).get("id").asLong();
+        long id = json.readTree(response).get("id").asLong();
+        if (stock > 0) {
+            mvc.perform(post("/api/stock-movements").contentType(MediaType.APPLICATION_JSON).content("""
+                    {"type":"RECEIPT","items":[{"productId":%d,"quantity":%d}]}
+                    """.formatted(id, stock))).andExpect(status().isCreated());
+        }
+        return id;
     }
 
     private void expectAvailable(long id, String field, Object value) throws Exception {

@@ -1,6 +1,8 @@
 package ru.university.clothes.model;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.math.BigDecimal;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -39,14 +41,18 @@ public class Product {
     @JoinColumn (name = "supplier_id", nullable = false)
     private Supplier supplier;
 
-    @Column (nullable = false)
-    private int price;
+    @Column(name = "price", nullable = false, precision = 19, scale = 2)
+    private BigDecimal purchasePrice;
 
     @Column (nullable = false)
     private int stockQuantity;
 
-    @Column (nullable = false)
+    @Column(nullable = false, columnDefinition = "integer default 5")
+    private int minStockQuantity;
+
     private LocalDate lastRestockedAt;
+
+    private LocalDateTime createdAt;
 
     @Column (nullable = true)
     private String photoUrl;

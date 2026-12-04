@@ -1,6 +1,7 @@
 package ru.university.clothes.api;
 
 import java.time.LocalDateTime;
+import java.security.Principal;
 import java.util.List;
 
 import org.springdoc.core.annotations.ParameterObject;
@@ -35,6 +36,7 @@ import ru.university.clothes.dto.ProductResponse;
 import ru.university.clothes.dto.SaleRequest;
 import ru.university.clothes.dto.SaleResponse;
 import ru.university.clothes.dto.StoreRequest;
+import ru.university.clothes.dto.StockForecastResponse;
 import ru.university.clothes.dto.StoreResponse;
 import ru.university.clothes.dto.SupplierRequest;
 import ru.university.clothes.dto.SupplierResponse;
@@ -57,6 +59,9 @@ public interface ProductApi {
 
     @GetMapping("/{id}")
     ProductResponse get(@PathVariable Long id);
+
+    @GetMapping("/{id}/stock-forecast")
+    StockForecastResponse forecast(@PathVariable Long id, @RequestParam(defaultValue = "30") int days);
 
     @PostMapping
     ProductResponse create(@Valid @RequestBody ProductRequest request);
@@ -146,7 +151,7 @@ public interface ProductApi {
 
         @PostMapping
         @ResponseStatus(HttpStatus.CREATED)
-        SaleResponse create(@Valid @RequestBody SaleRequest request);
+        SaleResponse create(@Valid @RequestBody SaleRequest request, Principal principal);
     }
 
     @RequestMapping("/api/analytics")

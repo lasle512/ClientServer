@@ -5,9 +5,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.time.LocalDate;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import org.springframework.stereotype.Service;
 
@@ -30,20 +31,34 @@ public class EquipmentImportService {
             int lineNumber = 0;
             while ((line = reader.readLine()) != null) {
                 lineNumber++;
-                if (lineNumber == 1 && line.toLowerCase().startsWith("title")) {
-                    continue;
+                if (lineNumber == 1) {
+                    if (line.startsWith("\uFEFF")) {
+                        line = line.substring(1);
+                    }
+                    if (line.toLowerCase(Locale.ROOT).startsWith("title,")) {
+                        continue;
+                    }
                 }
                 if (line.isBlank()) {
                     continue;
                 }
                 total++;
                 try {
-                    String[] parts = line.split(",");
-                    if (parts.length != 7) {
-                        throw new InvalidFileException("Ожидалось 7 колонки");
+                    String[] parts = line.split(",", -1);
+                    if (parts.length != 6) {
+                        throw new InvalidFileException("Ожидалось 6 колонок каталога");
+                    }
+                    if (parts[0].isBlank() || parts[1].isBlank() || parts[2].isBlank() || parts[3].isBlank()) {
+                        throw new InvalidFileException("Заполните товар, категорию, поставщика и контакт");
+                    }
+                    BigDecimal purchasePrice = new BigDecimal(parts[4].trim());
+                    int minStockQuantity = Integer.parseInt(parts[5].trim());
+                    if (purchasePrice.signum() < 0 || purchasePrice.scale() > 2
+                            || purchasePrice.precision() - purchasePrice.scale() > 17 || minStockQuantity < 0) {
+                        throw new InvalidFileException("Некорректная закупочная цена или минимальный остаток");
                     }
                     importer.importRow(parts[0].trim(), parts[1].trim(), parts[2].trim(), parts[3].trim(),
-                            new Integer(parts[4].trim()), new Integer(parts[5].trim()), LocalDate.parse(parts[6].trim()));
+                            purchasePrice, minStockQuantity);
                     imported++;
                 } catch (Exception rowException) {
                     errors.add(new CsvImportRowError(lineNumber, line, rowException.getMessage()));

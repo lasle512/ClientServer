@@ -12,12 +12,14 @@ public class ClothesSpecifications {
     public static Specification<Product> withFilter(
             Long categoryId,
             Long supplierId,
+            boolean lowStock,
             Integer maxStock,
             String title,
             String photoUrl) {
         return Specification.allOf(
                 categoryIdEquals(categoryId),
                 supplierIdEquals(supplierId),
+                (root, query, cb) -> lowStock ? cb.lt(root.get("stockQuantity"), root.get("minStockQuantity")) : null,
                 stockAtMost(maxStock),
                 titleContains(title),
                 photoUrlEquals(photoUrl));

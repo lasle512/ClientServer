@@ -1,5 +1,7 @@
 package ru.university.clothes.repository;
 
+import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -10,9 +12,6 @@ import org.springframework.data.jpa.repository.Query;
 import jakarta.persistence.LockModeType;
 import ru.university.clothes.model.Product;
 
-import java.util.List;
-import ru.university.clothes.dto.ProductReportRow;
-
 public interface ProductRepository extends
    JpaRepository<Product, Long>, JpaSpecificationExecutor<Product> {
 
@@ -21,14 +20,9 @@ public interface ProductRepository extends
     @Query("select p from Product p where p.id = :id")
     Optional<Product> findByIdForUpdate(Long id);
 
-    @Query("""
-    select new ru.university.clothes.dto.ProductReportRow(
-        p.id, p.title, c.name, s.name, p.price, p.stockQuantity, p.lastRestockedAt)
-    from Product p
-    join p.category c
-    join p.supplier s
-    order by p.id
-    """)
-    List<ProductReportRow> findReportRows();
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    List<Product> findAllByCreatedAtIsNullOrderById();
 
+    @Query("select p from Product p join fetch p.category where p.createdAt < :until order by p.id")
+    List<Product> findReportProducts(LocalDateTime until);
 }

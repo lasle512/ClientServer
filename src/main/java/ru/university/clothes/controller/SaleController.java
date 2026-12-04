@@ -1,5 +1,6 @@
 package ru.university.clothes.controller;
 
+import java.security.Principal;
 import java.time.LocalDateTime;
 
 import org.springframework.data.domain.Page;
@@ -28,8 +29,8 @@ public class SaleController implements SaleApi {
     }
 
     @Override
-    public SaleResponse create(SaleRequest request) {
-        return service.create(request);
+    public SaleResponse create(SaleRequest request, Principal principal) {
+        return service.create(request, principal.getName());
     }
 
 }

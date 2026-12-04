@@ -50,7 +50,7 @@ public class ReportSseController {
 
         if ("COMPLETED".equals(event.status())) {
             name = "report-ready";
-            payload = store.find(event.reportId()).orElse(null);
+            payload = store.find(Long.parseLong(event.reportId())).orElse(null);
         } else {
             name = "report-failed";
             payload = Map.of("reportId", event.reportId(), "status", event.status());

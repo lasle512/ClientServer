@@ -15,6 +15,7 @@ import ru.university.clothes.api.ProductApi;
 import ru.university.clothes.dto.CsvImportResult;
 import ru.university.clothes.dto.ProductRequest;
 import ru.university.clothes.dto.ProductResponse;
+import ru.university.clothes.dto.StockForecastResponse;
 import ru.university.clothes.report.EquipmentImportService;
 import ru.university.clothes.service.ClothesService;
 
@@ -38,6 +39,11 @@ public class ClothesController implements ProductApi {
     @Override
     public ProductResponse get(Long id) {
         return service.findById(id);
+    }
+
+    @Override
+    public StockForecastResponse forecast(Long id, int days) {
+        return service.forecast(id, days);
     }
 
     @Override

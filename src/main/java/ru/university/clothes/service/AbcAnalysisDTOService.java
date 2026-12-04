@@ -16,8 +16,8 @@ import ru.university.clothes.repository.SaleItemRepository;
 public class AbcAnalysisDTOService {
 
     // доля накопленной выручки, до которой товар попадает в класс A и B
-    private static final double CLASS_A_SHARE = 0.80;
-    private static final double CLASS_B_SHARE = 0.95;
+    private static final BigDecimal CLASS_A_SHARE = new BigDecimal("0.80");
+    private static final BigDecimal CLASS_B_SHARE = new BigDecimal("0.95");
 
     private final SaleItemRepository saleItemRepository;
 
@@ -28,17 +28,18 @@ public class AbcAnalysisDTOService {
     @Transactional (readOnly = true)
     public List<AbcAnalysisDTOResponse> analyze() {
         List<Object[]> rows = saleItemRepository.revenueByProduct();
-        long totalRevenue = rows.stream().mapToLong(row -> ((Number) row[2]).longValue()).sum();
+        BigDecimal totalRevenue = rows.stream().map(row -> (BigDecimal) row[2]).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal cutoffA = totalRevenue.multiply(CLASS_A_SHARE);
+        BigDecimal cutoffB = totalRevenue.multiply(CLASS_B_SHARE);
 
         List<AbcAnalysisDTOResponse> result = new ArrayList<>();
-        long cumulative = 0;
+        BigDecimal cumulative = BigDecimal.ZERO;
         for (Object[] row : rows) {
-            long revenue = ((Number) row[2]).longValue();
-            double shareBefore = (double) cumulative / totalRevenue;
-            String abcClass = shareBefore < CLASS_A_SHARE ? "A" : shareBefore < CLASS_B_SHARE ? "B" : "C";
+            BigDecimal revenue = (BigDecimal) row[2];
+            String abcClass = cumulative.compareTo(cutoffA) < 0 ? "A" : cumulative.compareTo(cutoffB) < 0 ? "B" : "C";
             result.add(new AbcAnalysisDTOResponse(
-                (Long) row[0], (String) row[1], BigDecimal.valueOf(revenue), abcClass));
-            cumulative += revenue;
+                (Long) row[0], (String) row[1], revenue, abcClass));
+            cumulative = cumulative.add(revenue);
         }
         return result;
     }
