@@ -19,6 +19,7 @@ import ru.university.clothes.repository.CategoryRepository;
 public class CategoryService {
 
     private final CategoryRepository repository;
+    private final ProductCatalogCache productCatalogCache;
 
     @Cacheable (cacheNames = "categories", key = "'all'")
     public List<CategoryResponse> findAll() {
@@ -39,7 +40,9 @@ public class CategoryService {
     public CategoryResponse update(CategoryRequest request, Long id) {
         Category category = getEntity(id);
         category.setName(request.name());
-        return toResponse(repository.save(category));
+        Category saved = repository.save(category);
+        productCatalogCache.invalidate();
+        return toResponse(saved);
     }
 
     @CacheEvict (cacheNames = "categories", allEntries = true)

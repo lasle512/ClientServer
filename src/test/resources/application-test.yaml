@@ -1,0 +1,7 @@
+spring:
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    properties:
+      hibernate.default_schema: clothes_test_${random.int(100000000,2147483647)}_${random.int(100000000,2147483647)}
+      hibernate.hbm2ddl.create_namespaces: true

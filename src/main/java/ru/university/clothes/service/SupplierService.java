@@ -17,6 +17,7 @@ import ru.university.clothes.repository.SupplierRepository;
 public class SupplierService {
 
     private final SupplierRepository repository;
+    private final ProductCatalogCache productCatalogCache;
 
     public List<SupplierResponse> findAll() {
         return repository.findAll().stream().map(this::toResponse).toList();
@@ -38,7 +39,9 @@ public class SupplierService {
         Supplier supplier = getEntity(id);
         supplier.setName(request.name());
         supplier.setContactInfo(request.contactInfo());
-        return toResponse(repository.save(supplier));
+        Supplier saved = repository.save(supplier);
+        productCatalogCache.invalidate();
+        return toResponse(saved);
     }
 
     public void delete(Long id) {

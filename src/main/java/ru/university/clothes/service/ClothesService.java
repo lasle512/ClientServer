@@ -3,7 +3,7 @@ package ru.university.clothes.service;
 import java.util.List;
 
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -33,6 +33,7 @@ public class ClothesService {
     private final CategoryRepository categoryRepository;
     private final SupplierRepository supplierRepository;
     private final StorageService storageService;
+    private final ProductCatalogCache productCatalogCache;
 
     @Value("${clothes.low-stock-threshold:5}")
     private int lowStockThreshold;
@@ -56,6 +57,8 @@ public class ClothesService {
                 .map(this::toResponse);
     }
 
+    @Cacheable(cacheNames = ProductCatalogCache.NAME, sync = true,
+            condition = "!T(org.springframework.transaction.support.TransactionSynchronizationManager).isActualTransactionActive()")
     @Transactional(readOnly = true)
     public List<ProductResponse> findAvailable() {
         return repository.findAll(ClothesSpecifications.inStock(), Sort.by("title")).stream()
@@ -86,7 +89,9 @@ public class ClothesService {
             .lastRestockedAt(request.lastRestockedAt())
             .build();
 
-        return toResponse(repository.save(product));
+        Product saved = repository.save(product);
+        productCatalogCache.invalidate();
+        return toResponse(saved);
     }
 
     @Transactional
@@ -99,20 +104,23 @@ public class ClothesService {
         product.setStockQuantity(request.stockQuantity());
         product.setLastRestockedAt(request.lastRestockedAt());
 
-        return toResponse(repository.save(product));
+        Product saved = repository.save(product);
+        productCatalogCache.invalidate();
+        return toResponse(saved);
     }
 
     @Transactional
     public void delete(Long id) {
         repository.delete(getEntity(id));
+        productCatalogCache.invalidate();
     }
 
     @Transactional 
-    @CacheEvict(cacheNames = "ProductCatalog", allEntries = true)
     public String uploadPhoto(Long id, MultipartFile file){
         Product product = getEntity(id);
         String url = storageService.store("product-photos", file);
         product.setPhotoUrl(url);
+        productCatalogCache.invalidate();
         return url;
     }
 

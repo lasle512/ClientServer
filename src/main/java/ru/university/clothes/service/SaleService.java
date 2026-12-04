@@ -33,6 +33,7 @@ public class SaleService {
     private final SaleRepository repository;
     private final StoreRepository storeRepository;
     private final ProductRepository productRepository;
+    private final ProductCatalogCache productCatalogCache;
 
     @Transactional (readOnly = true)
     public Page<SaleResponse> search(Long storeId, LocalDateTime from, LocalDateTime to, Pageable pageable) {
@@ -81,6 +82,7 @@ public class SaleService {
         }
 
         Sale saved = repository.save(sale);
+        productCatalogCache.invalidate();
         saved.getItems().stream()
             .map(SaleItem::getProduct)
             .distinct()

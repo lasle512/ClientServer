@@ -14,6 +14,7 @@ import ru.university.clothes.model.Supplier;
 import ru.university.clothes.repository.CategoryRepository;
 import ru.university.clothes.repository.ProductRepository;
 import ru.university.clothes.repository.SupplierRepository;
+import ru.university.clothes.service.ProductCatalogCache;
 
 @Component
 @RequiredArgsConstructor
@@ -21,6 +22,7 @@ public class EquipmentRowImporter {
     private final ProductRepository repository;
     private final CategoryRepository categoryRepository;
     private final SupplierRepository supplierRepository;
+    private final ProductCatalogCache productCatalogCache;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
         public void importRow(String title, String categoryName, String supplierName, String contact_info,
@@ -39,5 +41,6 @@ public class EquipmentRowImporter {
                 .stockQuantity(stockQuantity)
                 .lastRestockedAt(lastRestockedAt)
                 .build());
+        productCatalogCache.invalidate();
         }
 }
