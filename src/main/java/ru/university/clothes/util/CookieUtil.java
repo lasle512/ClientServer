@@ -11,35 +11,29 @@ public class CookieUtil {
     private String accessTokenCookieName;
     @Value("${app.jwt.refresh_token.cookie_name}")
     private String refreshTokenCookieName;
+    @Value("${app.jwt.cookie.secure:true}")
+    private boolean secure;
 
     public HttpCookie createAccessTokenCookie(String accessToken,
                                               long duration) {
-        return ResponseCookie.from(accessTokenCookieName, accessToken)
-                .maxAge(duration)
-                .httpOnly(true)
-                .secure(true)
-                .path("/")
-                .sameSite("None")
-                .build();
+        return cookie(accessTokenCookieName, accessToken, duration);
     }
 
     public HttpCookie createRefreshTokenCookie(String refreshToken,
                                                long duration) {
-        return ResponseCookie.from(refreshTokenCookieName, refreshToken)
-                .maxAge(duration)
-                .httpOnly(true)
-                .secure(true)
-                .path("/")
-                .sameSite("None")
-                .build();
+        return cookie(refreshTokenCookieName, refreshToken, duration);
     }
 
     public HttpCookie deleteAccessTokenCookie() {
-        return ResponseCookie.from(accessTokenCookieName, "")
-                .maxAge(0).httpOnly(true).path("/").build();
+        return cookie(accessTokenCookieName, "", 0);
     }
 
     public HttpCookie deleteRefreshTokenCookie() {
-        return ResponseCookie.from(refreshTokenCookieName, "").maxAge(0).httpOnly(true).path("/").build();
+        return cookie(refreshTokenCookieName, "", 0);
+    }
+
+    private ResponseCookie cookie(String name, String value, long duration) {
+        return ResponseCookie.from(name, value).maxAge(duration).httpOnly(true).secure(secure)
+                .path("/").sameSite(secure ? "None" : "Lax").build();
     }
 }

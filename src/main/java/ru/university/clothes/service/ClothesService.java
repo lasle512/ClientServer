@@ -18,6 +18,7 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 import lombok.RequiredArgsConstructor;
+import ru.university.clothes.config.StorageProperties;
 import ru.university.clothes.dto.ProductRequest;
 import ru.university.clothes.dto.ProductResponse;
 import ru.university.clothes.dto.StockForecastResponse;
@@ -115,7 +116,7 @@ public class ClothesService {
     @Transactional 
     public String uploadPhoto(Long id, MultipartFile file){
         Product product = getLockedEntity(id);
-        String url = storageService.store("product-photos", file);
+        String url = storageService.store(StorageProperties.PRODUCT_PHOTOS_DIRECTORY, file);
         product.setPhotoUrl(url);
         productCatalogCache.invalidate();
         return url;

@@ -18,6 +18,8 @@ import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
+import ru.university.clothes.model.TokenType;
+import ru.university.clothes.repository.TokenRepository;
 
 @Component
 @RequiredArgsConstructor
@@ -26,6 +28,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     private String accessTokenCookieName;
     private final JwtTokenProvider tokenProvider;
     private final UserDetailsService userDetailsService;
+    private final TokenRepository tokens;
 
     @Override
     protected void doFilterInternal(@NonNull HttpServletRequest request,
@@ -33,7 +36,8 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                                     @NonNull FilterChain filterChain) throws ServletException, IOException {
         String accessToken = getJwtFromCookie(request);
 
-        if (accessToken == null || !tokenProvider.validateToken(accessToken)) {
+        if (!tokenProvider.validateToken(accessToken)
+                || !tokens.existsByValueAndTypeAndDisabledFalse(accessToken, TokenType.ACCESS)) {
             filterChain.doFilter(request, response);
             return;
         }

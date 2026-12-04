@@ -1,6 +1,7 @@
 package ru.university.clothes.integration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -9,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.io.ByteArrayInputStream;
@@ -16,6 +18,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Base64;
@@ -33,6 +36,8 @@ import org.springframework.cache.CacheManager;
 import org.springframework.cache.interceptor.SimpleKey;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -41,6 +46,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.WebApplicationContext;
 
+import jakarta.servlet.http.Cookie;
 import ru.university.clothes.dto.ProductRequest;
 import ru.university.clothes.model.Category;
 import ru.university.clothes.model.StockMovement;
@@ -63,6 +69,8 @@ import tools.jackson.databind.ObjectMapper;
 @SpringBootTest
 @ActiveProfiles("test")
 class ProductCatalogIntegrationTest {
+    private static final String TEST_PASSWORD = "catalog-test-password";
+
     @TempDir
     private static Path storageRoot;
 
@@ -85,6 +93,9 @@ class ProductCatalogIntegrationTest {
 
     @Autowired
     private UserRepository users;
+
+    @Autowired
+    private PasswordEncoder passwords;
 
     @Autowired
     private StockMovementRepository movements;
@@ -114,12 +125,13 @@ class ProductCatalogIntegrationTest {
     private Category category;
     private Supplier supplier;
     private String prefix;
+    private String employee;
 
     @BeforeEach
     void createReferences() {
         prefix = UUID.randomUUID().toString();
-        String employee = prefix + "-employee";
-        users.save(User.builder().username(employee).password("unused").build());
+        employee = prefix + "-employee";
+        users.save(User.builder().username(employee).password(passwords.encode(TEST_PASSWORD)).build());
         mvc = MockMvcBuilders.webAppContextSetup(context)
                 .apply(springSecurity())
                 .defaultRequest(get("/").with(user(employee)))
@@ -201,6 +213,10 @@ class ProductCatalogIntegrationTest {
                 .andReturn().getResponse().getContentAsString();
         assertThat(url).startsWith("/product-photos/").endsWith(".png");
         assertThat(storageRoot.resolve(url.substring(1))).hasBinaryContent(png);
+        mvc.perform(get(url))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.IMAGE_PNG))
+                .andExpect(content().bytes(png));
         expectAvailable(coat, "photoUrl", url);
         mvc.perform(get("/api/products").param("photoUrl", url))
                 .andExpect(status().isOk())
@@ -352,6 +368,61 @@ class ProductCatalogIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.dailyIssueRate").value(1))
                 .andExpect(jsonPath("$.estimatedStockoutDate").value(today.plusDays(6).toString()));
+    }
+
+    @Test
+    void loggedInBrowserCanRequestAndDownloadAllThreeReportTypes() throws Exception {
+        MockMvc browser = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        browser.perform(get("/api/reports")).andExpect(status().isUnauthorized());
+        Cookie access = signIn(browser, TEST_PASSWORD).getCookie("access_token");
+        assertThat(access).isNotNull();
+
+        for (StockReportType type : StockReportType.values()) {
+            String pending = browser.perform(post("/api/reports").param("type", type.name()).cookie(access))
+                    .andExpect(status().isAccepted())
+                    .andExpect(jsonPath("$.type").value(type.name()))
+                    .andReturn().getResponse().getContentAsString();
+            String id = json.readTree(pending).get("reportId").asText();
+
+            await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> browser
+                    .perform(get("/api/reports/{id}", id).cookie(access))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("COMPLETED")));
+            browser.perform(get("/api/reports/{id}/export", id).param("format", "xlsx").cookie(access))
+                    .andExpect(status().isOk())
+                    .andExpect(content().contentType(
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+        }
+    }
+
+    @Test
+    void refreshAndPasswordChangeUseAnActiveSession() throws Exception {
+        MockMvc browser = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        browser.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("username", employee, "password", "incorrect"))))
+                .andExpect(status().isUnauthorized());
+        var session = signIn(browser, TEST_PASSWORD);
+        Cookie refresh = session.getCookie("refresh_token");
+        Cookie firstAccess = session.getCookie("access_token");
+        Cookie renewed = browser.perform(post("/api/auth/refresh").cookie(refresh))
+                .andExpect(status().isOk()).andReturn().getResponse().getCookie("access_token");
+        assertThat(renewed.getValue()).isNotEqualTo(firstAccess.getValue());
+        browser.perform(get("/api/auth/info").cookie(renewed)).andExpect(status().isOk());
+
+        String newPassword = "new-catalog-password";
+        browser.perform(put("/api/auth/change_password").cookie(renewed).contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("currentPassword", TEST_PASSWORD,
+                                "newPassword", newPassword, "confirmPassword", newPassword))))
+                .andExpect(status().isOk());
+        browser.perform(get("/api/auth/info").cookie(renewed)).andExpect(status().isUnauthorized());
+        browser.perform(post("/api/auth/refresh").cookie(refresh)).andExpect(status().isUnauthorized());
+        assertThat(signIn(browser, newPassword).getCookie("access_token")).isNotNull();
+    }
+
+    private MockHttpServletResponse signIn(MockMvc browser, String password) throws Exception {
+        return browser.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("username", employee, "password", password))))
+                .andExpect(status().isOk()).andReturn().getResponse();
     }
 
     private void historicalMovement(long productId, StockMovementType type, int quantity, LocalDate day) {

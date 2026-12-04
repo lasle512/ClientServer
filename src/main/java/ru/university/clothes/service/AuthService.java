@@ -1,6 +1,7 @@
 package ru.university.clothes.service;
 
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
@@ -9,24 +10,27 @@ import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.core.userdetails.UserDetails;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import lombok.RequiredArgsConstructor;
+import ru.university.clothes.dto.ChangePasswordRequest;
 import ru.university.clothes.dto.LoginRequest;
 import ru.university.clothes.dto.LoginResponse;
 import ru.university.clothes.dto.UserLoggedDto;
-import ru.university.clothes.jwt.JwtTokenProviderImpl;
+import ru.university.clothes.jwt.JwtTokenProvider;
 import ru.university.clothes.mapper.UserMapper;
 import ru.university.clothes.model.Role;
 import ru.university.clothes.model.Token;
+import ru.university.clothes.model.TokenType;
 import ru.university.clothes.model.User;
 import ru.university.clothes.repository.TokenRepository;
 import ru.university.clothes.repository.UserRepository;
@@ -43,183 +47,115 @@ public class AuthService {
     private long refreshTokenDurationDay;
     @Value("${app.jwt.refresh_token.duration.second}")
     private long refreshTokenDurationSecond;
+
     private final UserRepository userRepository;
     private final TokenRepository tokenRepository;
-    private final JwtTokenProviderImpl tokenProvider;
+    private final JwtTokenProvider tokenProvider;
     private final CookieUtil cookieUtil;
     private final AuthenticationManager authenticationManager;
+    private final PasswordEncoder passwordEncoder;
 
     @Transactional
-    public ResponseEntity<LoginResponse> login(LoginRequest loginRequest, String accessToken, String refreshToken) {
-        Authentication authentication = authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(
-                        loginRequest.username(), loginRequest.password()));
-
-        String username = loginRequest.username();
-        User user = userRepository.findByUsername(username).orElseThrow(
-                () -> new RuntimeException("User not found"));
-
-        boolean accessTokenValid = tokenProvider.validateToken(accessToken);
-        boolean refreshTokenValid = tokenProvider.validateToken(refreshToken);
-
-        HttpHeaders responseHeaders = new HttpHeaders();
-        Token newAccessToken;
-        Token newRefreshToken;
-
-        revokeAllTokenOfUser(user);
-        Set<String> roleNames = user.getRoles().stream()
-                .map(Role::getAuthority)
-                .collect(Collectors.toSet());
-        if (!accessTokenValid && !refreshTokenValid) {
-            newAccessToken = tokenProvider.generateAccessToken(
-                    Map.of("roles", roleNames), // Передаем коллекцию ролей вместо одной роли
-                    accessTokenDurationMinute,
-                    ChronoUnit.MINUTES,
-                    (UserDetails) user);
-
-            newRefreshToken = tokenProvider.generateRefreshToken(
-                    refreshTokenDurationDay,
-                    ChronoUnit.DAYS,
-                    (UserDetails) user);
-
-            newAccessToken.setUser(user);
-            newRefreshToken.setUser(user);
-            // save tokens in db
-            tokenRepository.saveAll(List.of(newAccessToken, newRefreshToken));
-            addAccessTokenCookie(responseHeaders, newAccessToken);
-            addRefreshTokenCookie(responseHeaders, newRefreshToken);
+    public ResponseEntity<LoginResponse> login(LoginRequest request) {
+        User user = lockUser(request.username());
+        try {
+            authenticationManager.authenticate(
+                    new UsernamePasswordAuthenticationToken(request.username(), request.password()));
+        } catch (BadCredentialsException e) {
+            throw unauthorized("Invalid username or password");
         }
 
-        if (!accessTokenValid && refreshTokenValid) {
-            newAccessToken = tokenProvider.generateAccessToken(
-                    Map.of("roles", roleNames),
-                    accessTokenDurationMinute,
-                    ChronoUnit.MINUTES,
-                    (UserDetails) user);
+        revokeTokens(user);
+        Set<String> roles = roles(user);
+        Token access = newAccessToken(user, roles);
+        Token refresh = tokenProvider.generateRefreshToken(refreshTokenDurationDay, ChronoUnit.DAYS, user);
+        refresh.setUser(user);
+        tokenRepository.saveAll(List.of(access, refresh));
 
-            addAccessTokenCookie(responseHeaders, newAccessToken);
-        }
-
-        if (accessTokenValid && refreshTokenValid) {
-            newAccessToken = tokenProvider.generateAccessToken(
-                    Map.of("roles", roleNames),
-                    accessTokenDurationMinute,
-                    ChronoUnit.MINUTES,
-                    (UserDetails) user);
-
-            newRefreshToken = tokenProvider.generateRefreshToken(
-                    refreshTokenDurationDay,
-                    ChronoUnit.DAYS,
-                    (UserDetails) user);
-
-            newAccessToken.setUser(user);
-            newRefreshToken.setUser(user);
-            // save tokens in db
-            tokenRepository.saveAll(List.of(newAccessToken, newRefreshToken));
-
-            addAccessTokenCookie(responseHeaders, newAccessToken);
-            addRefreshTokenCookie(responseHeaders, newRefreshToken);
-        }
-
-        SecurityContextHolder.getContext()
-                .setAuthentication(authentication);
-
-        String displayRoles = roleNames.toString();
-        LoginResponse loginResponse = new LoginResponse(true, displayRoles);
-        return ResponseEntity.ok()
-                .headers(responseHeaders).body(loginResponse);
+        HttpHeaders headers = new HttpHeaders();
+        addAccessCookie(headers, access);
+        headers.add(HttpHeaders.SET_COOKIE, cookieUtil.createRefreshTokenCookie(refresh.getValue(), refreshTokenDurationSecond).toString());
+        return ResponseEntity.ok().headers(headers).body(new LoginResponse(true, roles.toString()));
     }
 
     @Transactional
-    public ResponseEntity<LoginResponse> refresh(String refreshToken) {
-        boolean refreshTokenValid = tokenProvider.validateToken(refreshToken);
+    public ResponseEntity<LoginResponse> refresh(String value) {
+        if (!tokenProvider.validateToken(value)) {
+            throw unauthorized("Refresh token is invalid");
+        }
+        User user = lockUser(tokenProvider.getUsernameFromToken(value));
+        if (!tokenRepository.existsByValueAndTypeAndDisabledFalse(value, TokenType.REFRESH)) {
+            throw unauthorized("Refresh token is invalid");
+        }
 
-        if (!refreshTokenValid)
-            throw new RuntimeException("Refresh token is invalid");
-
-        String username = tokenProvider.getUsernameFromToken(refreshToken);
-        User user = userRepository.findByUsername(username).orElseThrow(
-                () -> new RuntimeException("User not found"));
-
-        Set<String> roleNames = user.getRoles().stream()
-                .map(Role::getAuthority)
-                .collect(Collectors.toSet());
-
-        Token newAccessToken = tokenProvider.generateAccessToken(
-                Map.of("roles", roleNames),
-                accessTokenDurationMinute,
-                ChronoUnit.MINUTES,
-                (UserDetails) user);
-
-        HttpHeaders responseHeaders = new HttpHeaders();
-        addAccessTokenCookie(responseHeaders, newAccessToken);
-
-        String displayRoles = roleNames.toString();
-        LoginResponse loginResponse = new LoginResponse(true, displayRoles);
-
-        return ResponseEntity.ok().headers(responseHeaders).body(loginResponse);
+        Set<String> roles = roles(user);
+        Token access = tokenRepository.save(newAccessToken(user, roles));
+        HttpHeaders headers = new HttpHeaders();
+        addAccessCookie(headers, access);
+        return ResponseEntity.ok().headers(headers).body(new LoginResponse(true, roles.toString()));
     }
 
     @Transactional
-    public ResponseEntity<LoginResponse> logout(String accessToken, String refreshToken) {
+    public ResponseEntity<LoginResponse> logout(String username) {
+        revokeTokens(lockUser(username));
         SecurityContextHolder.clearContext();
-
-        String username = tokenProvider.getUsernameFromToken(accessToken);
-        User user = userRepository.findByUsername(username).orElseThrow(
-                () -> new RuntimeException("User not found"));
-
-        revokeAllTokenOfUser(user);
-
-        HttpHeaders responseHeaders = new HttpHeaders();
-
-        responseHeaders.add(HttpHeaders.SET_COOKIE,
-                cookieUtil.deleteAccessTokenCookie().toString());
-        responseHeaders.add(HttpHeaders.SET_COOKIE,
-                cookieUtil.deleteRefreshTokenCookie().toString());
-
-        LoginResponse loginResponse = new LoginResponse(false, "Logged out successfully");
-
-        return ResponseEntity.ok().headers(responseHeaders).body(loginResponse);
+        return ResponseEntity.ok().headers(clearedCookies()).body(new LoginResponse(false, "Logged out successfully"));
     }
 
     @Transactional
-    public UserLoggedDto getUserLoggedInfo() {
-        Authentication authentication = SecurityContextHolder.getContext()
-                .getAuthentication();
-        if (authentication instanceof AnonymousAuthenticationToken)
-            throw new RuntimeException("No user authenticated");
+    public ResponseEntity<String> changePassword(String username, ChangePasswordRequest request) {
+        if (!request.newPassword().equals(request.confirmPassword())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Passwords do not match");
+        }
+        User user = lockUser(username);
+        if (!passwordEncoder.matches(request.currentPassword(), user.getPassword())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Current password is incorrect");
+        }
+        user.setPassword(passwordEncoder.encode(request.newPassword()));
+        revokeTokens(user);
+        SecurityContextHolder.clearContext();
+        return ResponseEntity.ok().headers(clearedCookies()).body("Пароль успешно изменён");
+    }
 
-        String username = authentication.getName();
-
-        User user = userRepository.findByUsername(username).orElseThrow(
-                () -> new RuntimeException("User not found"));
-
+    @Transactional(readOnly = true)
+    public UserLoggedDto getUserLoggedInfo(String username) {
+        User user = userRepository.findByUsername(username).orElseThrow(() -> unauthorized("User not found"));
         return UserMapper.userToUserLoggedDto(user);
     }
 
-    private void addAccessTokenCookie(HttpHeaders httpHeaders, Token token) {
-        httpHeaders.add(HttpHeaders.SET_COOKIE,
-                cookieUtil.createAccessTokenCookie(token.getValue(), accessTokenDurationSecond)
-                        .toString());
+    private User lockUser(String username) {
+        return userRepository.findByUsernameForUpdate(username).orElseThrow(() -> unauthorized("Invalid username or password"));
     }
 
-    private void addRefreshTokenCookie(HttpHeaders httpHeaders, Token token) {
-        httpHeaders.add(HttpHeaders.SET_COOKIE,
-                cookieUtil.createRefreshTokenCookie(token.getValue(), refreshTokenDurationSecond)
-                        .toString());
+    private Set<String> roles(User user) {
+        return user.getRoles().stream().map(Role::getAuthority).collect(Collectors.toSet());
     }
 
-    private void revokeAllTokenOfUser(User user) {
-        // get all user tokens
-        Set<Token> tokens = user.getTokens();
+    private Token newAccessToken(User user, Set<String> roles) {
+        Token access = tokenProvider.generateAccessToken(Map.of("roles", roles),
+                accessTokenDurationMinute, ChronoUnit.MINUTES, user);
+        access.setUser(user);
+        return access;
+    }
 
-        tokens.forEach(token -> {
-            if (token.getExpiryDate().isBefore(LocalDateTime.now()))
-                tokenRepository.delete(token);
-            else if (!token.isDisabled()) {
-                token.setDisabled(true);
-                tokenRepository.save(token);
-            }
-        });
+    private void addAccessCookie(HttpHeaders headers, Token access) {
+        headers.add(HttpHeaders.SET_COOKIE,
+                cookieUtil.createAccessTokenCookie(access.getValue(), accessTokenDurationSecond).toString());
+    }
+
+    private HttpHeaders clearedCookies() {
+        HttpHeaders headers = new HttpHeaders();
+        headers.add(HttpHeaders.SET_COOKIE, cookieUtil.deleteAccessTokenCookie().toString());
+        headers.add(HttpHeaders.SET_COOKIE, cookieUtil.deleteRefreshTokenCookie().toString());
+        return headers;
+    }
+
+    private void revokeTokens(User user) {
+        tokenRepository.deleteExpired(user.getId(), LocalDateTime.now(ZoneOffset.UTC));
+        tokenRepository.disableActive(user.getId());
+    }
+
+    private static ResponseStatusException unauthorized(String detail) {
+        return new ResponseStatusException(HttpStatus.UNAUTHORIZED, detail);
     }
 }

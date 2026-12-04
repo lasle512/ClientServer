@@ -9,5 +9,7 @@ import lombok.Setter;
 @Setter 
 @ConfigurationProperties(prefix = "app.storage")
 public class StorageProperties {
+    public static final String PRODUCT_PHOTOS_DIRECTORY = "product-photos";
+
     private String rootDir = "./storage";
 }

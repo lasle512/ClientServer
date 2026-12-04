@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
+import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -23,46 +24,76 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import ru.university.clothes.dto.ReportData;
 import ru.university.clothes.dto.ReportSummary;
 import ru.university.clothes.dto.ReportRequestedEvent;
 import ru.university.clothes.model.StockReport.Status;
 import ru.university.clothes.model.StockReportType;
+import ru.university.clothes.report.ReportPeriod;
 import ru.university.clothes.report.ReportStore;
 import ru.university.clothes.report.StockReportWorkbook;
 
 @RestController
 @RequestMapping("/api/reports")
 @RequiredArgsConstructor
+@Tag(name = "Складские отчёты")
+@SecurityRequirement(name = "sessionCookie")
 public class ReportController {
+    private static final String XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
     private final ApplicationEventPublisher publisher;
     private final ReportStore store;
     private final Clock clock;
 
+    @Operation(summary = "Запустить отчёт вручную", description = """
+            STOCK_LEVELS — текущие остатки. STOCK_MOVEMENT — предыдущая календарная неделя.
+            NO_ISSUES — последние 30 завершённых дней. Проверьте готовность по reportId.
+            """)
+    @ApiResponse(responseCode = "202", description = "Отчёт поставлен в очередь",
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = ReportSummary.class)))
     @PostMapping
-    public ResponseEntity<ReportSummary> request() {
+    public ResponseEntity<ReportSummary> request(@RequestParam(defaultValue = "STOCK_LEVELS") StockReportType type) {
         LocalDateTime now = LocalDateTime.now(clock);
-        ReportSummary report = store.request(StockReportType.STOCK_LEVELS, now.toLocalDate(), now.toLocalDate(), now, null);
+        ReportPeriod period = ReportPeriod.forType(type, now);
+        ReportSummary report = store.request(type, period.from(), period.to(), period.cutoff(), null);
         publisher.publishEvent(new ReportRequestedEvent(report.reportId(), now));
         return ResponseEntity.accepted().body(report);
     }
 
+    @Operation(summary = "Найти сохранённые отчёты")
     @GetMapping
     public Page<ReportSummary> list(
             @RequestParam(required = false) StockReportType type,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
-            @PageableDefault(size = 20, sort = {"periodTo", "id"}, direction = Sort.Direction.DESC) Pageable pageable) {
+            @ParameterObject @PageableDefault(size = 20, sort = {"periodTo", "id"}, direction = Sort.Direction.DESC)
+            Pageable pageable) {
         return store.search(type, from, to, pageable);
     }
 
+    @Operation(summary = "Открыть отчёт или проверить готовность")
+    @ApiResponse(responseCode = "200", description = "Результат или ошибка формирования",
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = ReportData.class)))
+    @ApiResponse(responseCode = "202", description = "Отчёт ещё формируется",
+            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = ReportData.class)))
+    @ApiResponse(responseCode = "404", description = "Отчёт с таким ID отсутствует")
     @GetMapping("/{id}")
     public ResponseEntity<ReportData> get(@PathVariable String id) {
         ReportData report = find(id);
         return report.status() == Status.PENDING ? ResponseEntity.accepted().body(report) : ResponseEntity.ok(report);
     }
 
+    @Operation(summary = "Скачать готовый отчёт в Excel")
+    @ApiResponse(responseCode = "200", description = "Файл XLSX",
+            content = @Content(mediaType = XLSX, schema = @Schema(type = "string", format = "binary")))
+    @ApiResponse(responseCode = "409", description = "Отчёт ещё не готов")
     @GetMapping("/{id}/export")
     public ResponseEntity<byte[]> export(@PathVariable String id, @RequestParam(defaultValue = "xlsx") String format) {
         if (!"xlsx".equalsIgnoreCase(format)) {
@@ -73,7 +104,7 @@ public class ReportController {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Report is not completed");
         }
         return ResponseEntity.ok()
-                .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .contentType(MediaType.parseMediaType(XLSX))
                 .header(HttpHeaders.CONTENT_DISPOSITION,
                         ContentDisposition.attachment().filename(report.type() + "-" + report.periodTo() + ".xlsx").build().toString())
                 .body(StockReportWorkbook.write(report));

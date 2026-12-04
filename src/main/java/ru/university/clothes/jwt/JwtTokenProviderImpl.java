@@ -7,6 +7,7 @@ import java.time.temporal.TemporalUnit;
 import java.util.Base64;
 import java.util.Date;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.Function;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -33,11 +34,12 @@ public class JwtTokenProviderImpl implements JwtTokenProvider {
                                      long duration, TemporalUnit durationType, UserDetails user) {
         String username = user.getUsername();
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         LocalDateTime expiryDate = now.plus(duration, durationType);
 
         String token = Jwts.builder()
                 .setClaims(extraClaims)
+                .setId(UUID.randomUUID().toString())
                 .setSubject(username)
                 .setIssuedAt(toDate(now))
                 .setExpiration(toDate(expiryDate))
@@ -54,10 +56,11 @@ public class JwtTokenProviderImpl implements JwtTokenProvider {
                                       TemporalUnit durationType, UserDetails user) {
         String username = user.getUsername();
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         LocalDateTime expiryDate = now.plus(duration, durationType);
 
         String token = Jwts.builder()
+                .setId(UUID.randomUUID().toString())
                 .setSubject(username)
                 .setIssuedAt(toDate(now))
                 .setExpiration(toDate(expiryDate))
