@@ -1,11 +1,16 @@
 package ru.university.clothes.api;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -16,21 +21,29 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.multipart.MultipartFile;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import ru.university.clothes.dto.AbcAnalysisDTOResponse;
+import ru.university.clothes.dto.CategoryRequest;
+import ru.university.clothes.dto.CategoryResponse;
 import ru.university.clothes.dto.CsvImportResult;
 import ru.university.clothes.dto.ProductRequest;
 import ru.university.clothes.dto.ProductResponse;
+import ru.university.clothes.dto.SaleRequest;
 import ru.university.clothes.dto.SaleResponse;
+import ru.university.clothes.dto.StoreRequest;
+import ru.university.clothes.dto.StoreResponse;
+import ru.university.clothes.dto.SupplierRequest;
 import ru.university.clothes.dto.SupplierResponse;
 
-@RequestMapping("/api/equipment")
-@Tag(name = "Equipment Controller")
+@RequestMapping("/api/products")
+@Tag(name = "Product Controller")
 public interface ProductApi {
-    @GetMapping()
-    public Page<ProductResponse> getAll(
+    @GetMapping
+    Page<ProductResponse> getAll(
             @RequestParam(required = false) Long categoryId,
             @RequestParam(required = false) Long supplierId,
             @RequestParam(defaultValue = "false") boolean lowStock,
@@ -40,26 +53,106 @@ public interface ProductApi {
             @ParameterObject @PageableDefault(size = 10, sort = "title") Pageable pageable);
 
     @GetMapping("/available")
-    public List<ProductResponse> getAllAvailable();
+    List<ProductResponse> getAllAvailable();
 
     @GetMapping("/{id}")
-    public ProductResponse get(
-            @RequestParam Long id);
+    ProductResponse get(@PathVariable Long id);
 
     @PostMapping
-    public ProductResponse create(
-            @RequestBody @Valid ProductRequest entity);
+    ProductResponse create(@Valid @RequestBody ProductRequest request);
 
-    @PutMapping
-    public ProductResponse update(
-            @RequestBody @Valid ProductRequest entity, Long id);
+    @PutMapping("/{id}")
+    ProductResponse update(@Valid @RequestBody ProductRequest request, @PathVariable Long id);
 
-    @PostMapping(value = "/{id}/photo", consumes = "multipart/form-data")
-    public String uploadPhoto(@PathVariable Long id, @RequestPart("file") MultipartFile file);
+    @PostMapping(value = "/{id}/photo", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    String uploadPhoto(@PathVariable Long id, @RequestPart("file") MultipartFile file);
 
-    @PostMapping(value = "/import", consumes = "multipart/form-data")
-    public CsvImportResult importCsv(@RequestPart("file") MultipartFile file);
+    @PostMapping(value = "/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    CsvImportResult importCsv(@RequestPart("file") MultipartFile file);
 
-    @DeleteMapping
-    public ResponseEntity<Void> delete(Long id);
+    @DeleteMapping("/{id}")
+    ResponseEntity<Void> delete(@PathVariable Long id);
+
+    @RequestMapping("/api/categories")
+    @Tag(name = "Category Controller")
+    interface CategoryApi {
+        @GetMapping
+        List<CategoryResponse> getAll();
+
+        @GetMapping("/{id}")
+        CategoryResponse get(@PathVariable Long id);
+
+        @PostMapping
+        CategoryResponse create(@Valid @RequestBody CategoryRequest request);
+
+        @PutMapping("/{id}")
+        CategoryResponse update(@Valid @RequestBody CategoryRequest request, @PathVariable Long id);
+
+        @DeleteMapping("/{id}")
+        ResponseEntity<Void> delete(@PathVariable Long id);
+    }
+
+    @RequestMapping("/api/suppliers")
+    @Tag(name = "Supplier Controller")
+    interface SupplierApi {
+        @GetMapping
+        List<SupplierResponse> getAll();
+
+        @GetMapping("/{id}")
+        SupplierResponse get(@PathVariable Long id);
+
+        @PostMapping
+        SupplierResponse create(@Valid @RequestBody SupplierRequest request);
+
+        @PutMapping("/{id}")
+        SupplierResponse update(@Valid @RequestBody SupplierRequest request, @PathVariable Long id);
+
+        @DeleteMapping("/{id}")
+        ResponseEntity<Void> delete(@PathVariable Long id);
+    }
+
+    @RequestMapping("/api/stores")
+    @Tag(name = "Store Controller")
+    interface StoreApi {
+        @GetMapping
+        List<StoreResponse> getAll();
+
+        @GetMapping("/{id}")
+        StoreResponse get(@PathVariable Long id);
+
+        @PostMapping
+        StoreResponse create(@Valid @RequestBody StoreRequest request);
+
+        @PutMapping("/{id}")
+        StoreResponse update(@Valid @RequestBody StoreRequest request, @PathVariable Long id);
+
+        @DeleteMapping("/{id}")
+        ResponseEntity<Void> delete(@PathVariable Long id);
+    }
+
+    @RequestMapping("/api/sales")
+    @Tag(name = "Sale Controller")
+    interface SaleApi {
+        @GetMapping
+        Page<SaleResponse> getAll(
+                @RequestParam(required = false) Long storeId,
+                @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
+                @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,
+                @ParameterObject @PageableDefault(size = 20, sort = "soldAt", direction = Sort.Direction.DESC)
+                Pageable pageable);
+
+        @GetMapping("/{id}")
+        SaleResponse get(@PathVariable Long id);
+
+        @PostMapping
+        @ResponseStatus(HttpStatus.CREATED)
+        SaleResponse create(@Valid @RequestBody SaleRequest request);
+    }
+
+    @RequestMapping("/api/analytics")
+    @Tag(name = "ABC Analysis Controller")
+    interface AbcAnalysisDTOApi {
+        @GetMapping("/abc")
+        List<AbcAnalysisDTOResponse> abc();
+    }
 }

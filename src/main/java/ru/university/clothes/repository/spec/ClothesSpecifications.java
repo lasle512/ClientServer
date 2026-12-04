@@ -5,16 +5,22 @@ import org.springframework.data.jpa.domain.Specification;
 import ru.university.clothes.model.Product;
 
 public class ClothesSpecifications {
+    public static Specification<Product> inStock() {
+        return (root, query, cb) -> cb.gt(root.get("stockQuantity"), 0);
+    }
+
     public static Specification<Product> withFilter(
             Long categoryId,
             Long supplierId,
             Integer maxStock,
-            String title) {
+            String title,
+            String photoUrl) {
         return Specification.allOf(
                 categoryIdEquals(categoryId),
                 supplierIdEquals(supplierId),
                 stockAtMost(maxStock),
-                titleContains(title));
+                titleContains(title),
+                photoUrlEquals(photoUrl));
 
     }
 
@@ -53,5 +59,11 @@ public class ClothesSpecifications {
             return cb.like(cb.lower(root.get("title")), "%" + title.toLowerCase() + "%");
         };
 
+    }
+
+    private static Specification<Product> photoUrlEquals(String photoUrl) {
+        return (root, query, cb) -> photoUrl == null || photoUrl.isBlank()
+                ? null
+                : cb.equal(root.get("photoUrl"), photoUrl);
     }
 }

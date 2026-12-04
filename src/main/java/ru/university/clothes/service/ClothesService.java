@@ -1,8 +1,12 @@
 package ru.university.clothes.service;
 
+import java.util.List;
+
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,16 +34,33 @@ public class ClothesService {
     private final SupplierRepository supplierRepository;
     private final StorageService storageService;
 
+    @Value("${clothes.low-stock-threshold:5}")
+    private int lowStockThreshold;
+
     @Transactional (readOnly = true)
     public Page<ProductResponse> search(
         Long categoryId,
         Long supplierId,
-        Integer lowStock,
+        boolean lowStock,
         String title,
+        String photoUrl,
+        Integer stockQuantity,
         Pageable pageable
     ) {
-        return repository.findAll(ClothesSpecifications.withFilter(categoryId, supplierId, lowStock, title), pageable)
-                        .map(this::toResponse);
+        Integer maxStock = stockQuantity;
+        if (lowStock) {
+            maxStock = maxStock == null ? lowStockThreshold : Math.min(maxStock, lowStockThreshold);
+        }
+        return repository.findAll(
+                ClothesSpecifications.withFilter(categoryId, supplierId, maxStock, title, photoUrl), pageable)
+                .map(this::toResponse);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ProductResponse> findAvailable() {
+        return repository.findAll(ClothesSpecifications.inStock(), Sort.by("title")).stream()
+                .map(this::toResponse)
+                .toList();
     }
 
     @Transactional (readOnly = true)
@@ -89,7 +110,7 @@ public class ClothesService {
     @Transactional 
     @CacheEvict(cacheNames = "ProductCatalog", allEntries = true)
     public String uploadPhoto(Long id, MultipartFile file){
-        Product product = repository.findById(id).orElseThrow(() -> new RuntimeException("product not found "));
+        Product product = getEntity(id);
         String url = storageService.store("product-photos", file);
         product.setPhotoUrl(url);
         return url;
