@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -16,7 +18,6 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.web.server.ResponseStatusException;
-
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -32,10 +33,11 @@ import ru.university.clothes.repository.StockLedgerLock;
 import ru.university.clothes.repository.StockMovementRepository;
 import ru.university.clothes.repository.UserRepository;
 
-@Slf4j
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class StockMovementService {
+    private static final Logger logger = LoggerFactory.getLogger(StockMovementService.class);
     private final ProductRepository products;
     private final UserRepository users;
     private final StockMovementRepository movements;
@@ -56,7 +58,7 @@ public class StockMovementService {
         User employee = users.findByUsername(username).orElseThrow(
                 () -> {
                     log.warn("Stock movement rejected: employee account not found, username={}", username);
-                    return new ResponseStatusException(HttpStatus.FORBIDDEN, "Employee account not found");
+                    return new ResponseStatusException(HttpStatus.NOT_FOUND, "Employee account not found");
                 });
         Map<Long, Long> quantities = new TreeMap<>();
         for (StockMovementRequest.Item item : items) {
@@ -142,9 +144,10 @@ public class StockMovementService {
 
     @TransactionalEventListener
     public void onLowStock(LowStock event) {
-        log.warn("Low stock: product {} '{}' has {} left, threshold {}",
+        logger.warn("Low stock: product {} '{}' has {} left, threshold {}",
                 event.productId(), event.title(), event.quantity(), event.threshold());
     }
 
-    public record LowStock(Long productId, String title, int quantity, int threshold) {}
+    public record LowStock(Long productId, String title, int quantity, int threshold) {
+    }
 }

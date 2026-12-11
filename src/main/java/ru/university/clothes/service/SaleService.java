@@ -3,13 +3,14 @@ package ru.university.clothes.service;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
-
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import ru.university.clothes.dto.SaleItemResponse;
@@ -24,30 +25,31 @@ import ru.university.clothes.repository.SaleRepository;
 import ru.university.clothes.repository.StoreRepository;
 import ru.university.clothes.repository.spec.SaleSpecifications;
 
-@Service 
+@Service
 @RequiredArgsConstructor
 @Slf4j
 public class SaleService {
+    private static final Logger logger = LoggerFactory.getLogger(SaleService.class);
 
     private final SaleRepository repository;
     private final StoreRepository storeRepository;
     private final StockMovementService movements;
 
-    @Transactional (readOnly = true)
+    @Transactional(readOnly = true)
     public Page<SaleResponse> search(Long storeId, LocalDateTime from, LocalDateTime to, Pageable pageable) {
         log.debug("Searching sales: storeId={}, from={}, to={}, page={}", storeId, from, to, pageable);
         return repository.findAll(SaleSpecifications.withFilter(storeId, from, to), pageable)
-                        .map(this::toResponse);
+                .map(this::toResponse);
     }
 
-    @Transactional (readOnly = true)
+    @Transactional(readOnly = true)
     public SaleResponse findById(Long id) {
         log.debug("Fetching sale: id={}", id);
         return toResponse(repository.findById(id).orElseThrow(
-            () -> {
-                log.warn("Sale not found: id={}", id);
-                return new ResponseStatusException(HttpStatus.NOT_FOUND, "Sale not found");
-            }));
+                () -> {
+                    log.warn("Sale not found: id={}", id);
+                    return new ResponseStatusException(HttpStatus.NOT_FOUND, "Sale not found");
+                }));
     }
 
     /**
@@ -59,25 +61,25 @@ public class SaleService {
         log.info("Creating sale: storeId={}, cashier={}, positions={}, user={}",
                 request.storeId(), request.cashier(), request.items().size(), username);
         Store store = storeRepository.findById(request.storeId()).orElseThrow(
-            () -> {
-                log.warn("Sale rejected: store not found, storeId={}", request.storeId());
-                return new ResponseStatusException(HttpStatus.NOT_FOUND, "Store not found");
-            });
+                () -> {
+                    log.warn("Sale rejected: store not found, storeId={}", request.storeId());
+                    return new ResponseStatusException(HttpStatus.NOT_FOUND, "Store not found");
+                });
 
         var movement = movements.record(StockMovementType.ISSUE, request.items().stream()
                 .map(item -> new StockMovementRequest.Item(item.productId(), item.quantity())).toList(), username);
         Sale sale = Sale.builder()
-            .store(store)
-            .soldAt(movement.getOccurredAt())
-            .cashier(request.cashier())
-            .build();
+                .store(store)
+                .soldAt(movement.getOccurredAt())
+                .cashier(request.cashier())
+                .build();
 
         for (var item : movement.getItems()) {
             sale.addItem(SaleItem.builder()
-                .product(item.getProduct())
-                .quantity(item.getQuantity())
-                .priceAtSaleTime(item.getProduct().getPurchasePrice())
-                .build());
+                    .product(item.getProduct())
+                    .quantity(item.getQuantity())
+                    .priceAtSaleTime(item.getProduct().getPurchasePrice())
+                    .build());
         }
         Sale saved = repository.save(sale);
         log.info("Sale created: id={}, storeId={}, positions={}, cashier={}",
@@ -87,24 +89,24 @@ public class SaleService {
 
     private SaleResponse toResponse(Sale sale) {
         var items = sale.getItems().stream()
-            .map(item -> new SaleItemResponse(
-                item.getId(),
-                item.getProduct().getId(),
-                item.getProduct().getTitle(),
-                item.getQuantity(),
-                item.getPriceAtSaleTime()))
-            .toList();
+                .map(item -> new SaleItemResponse(
+                        item.getId(),
+                        item.getProduct().getId(),
+                        item.getProduct().getTitle(),
+                        item.getQuantity(),
+                        item.getPriceAtSaleTime()))
+                .toList();
         BigDecimal total = sale.getItems().stream()
-            .map(item -> item.getPriceAtSaleTime().multiply(BigDecimal.valueOf(item.getQuantity())))
-            .reduce(BigDecimal.ZERO, BigDecimal::add);
+                .map(item -> item.getPriceAtSaleTime().multiply(BigDecimal.valueOf(item.getQuantity())))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
         return new SaleResponse(
-            sale.getId(),
-            sale.getStore().getId(),
-            sale.getStore().getAddress(),
-            items,
-            total,
-            sale.getSoldAt(),
-            sale.getCashier()
+                sale.getId(),
+                sale.getStore().getId(),
+                sale.getStore().getAddress(),
+                items,
+                total,
+                sale.getSoldAt(),
+                sale.getCashier()
         );
     }
 

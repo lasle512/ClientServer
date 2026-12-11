@@ -46,3 +46,6 @@ app:
 logging:
   level:
     ru.university.clothes: DEBUG
+clothes:
+  warehouse:
+    stock-levels-cron: "0 0 ${clothes.warehouse.close-hour:18} * * MON-FRI"
