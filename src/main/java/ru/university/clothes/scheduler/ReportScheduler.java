@@ -33,7 +33,10 @@ public class ReportScheduler {
         store.pendingIds().forEach(this::publish);
     }
 
-    @Scheduled(cron = "0 0 ${clothes.warehouse.close-hour:18} * * MON-FRI", zone = "${clothes.warehouse.zone:Europe/Moscow}")
+    @Scheduled(
+        cron = "${clothes.warehouse.stock-levels-cron}",
+        zone = "${clothes.warehouse.zone:Europe/Moscow}"
+    )
     public void stockLevels() {
         LocalDate day = LocalDate.now(clock);
         schedule(StockReportType.STOCK_LEVELS, day.atTime(closeHour, 0));

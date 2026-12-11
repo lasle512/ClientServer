@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -19,7 +21,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import ru.university.clothes.logging.TransactionLog;
 import ru.university.clothes.dto.StockMovementRequest;
 import ru.university.clothes.dto.StockMovementResponse;
 import ru.university.clothes.model.Product;
@@ -32,10 +34,10 @@ import ru.university.clothes.repository.StockLedgerLock;
 import ru.university.clothes.repository.StockMovementRepository;
 import ru.university.clothes.repository.UserRepository;
 
-@Slf4j
 @Service
 @RequiredArgsConstructor
 public class StockMovementService {
+    private static final Logger logger = LoggerFactory.getLogger(StockMovementService.class);
     private final ProductRepository products;
     private final UserRepository users;
     private final StockMovementRepository movements;
@@ -52,7 +54,7 @@ public class StockMovementService {
     @Transactional(propagation = Propagation.MANDATORY)
     public StockMovement record(StockMovementType type, List<StockMovementRequest.Item> items, String username) {
         User employee = users.findByUsername(username).orElseThrow(
-                () -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Employee account not found"));
+                () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Employee account not found"));
         Map<Long, Long> quantities = new TreeMap<>();
         for (StockMovementRequest.Item item : items) {
             quantities.merge(item.productId(), (long) item.quantity(), Long::sum);
@@ -69,6 +71,9 @@ public class StockMovementService {
             long after = receipt ? before + quantity : before - quantity;
             if (after < 0 || after > Integer.MAX_VALUE) {
                 String message = after < 0 ? "Not enough stock for product " : "Stock limit exceeded for product ";
+                logger.warn("Stock movement rejected: type={} employeeId={} productId={} stock={} requested={} reason={}",
+                        type, employee.getId(), product.getId(), before, quantity,
+                        after < 0 ? "insufficient_stock" : "stock_limit_exceeded");
                 throw new ResponseStatusException(HttpStatus.CONFLICT, message + product.getId());
             }
 
@@ -84,6 +89,9 @@ public class StockMovementService {
 
         StockMovement saved = movements.save(movement);
         cache.invalidate();
+        TransactionLog.afterCommit(() -> logger.info(
+                "Stock movement recorded: movementId={} type={} employeeId={} products={}",
+                saved.getId(), type, employee.getId(), quantities.size()));
         return saved;
     }
 
@@ -126,7 +134,7 @@ public class StockMovementService {
 
     @TransactionalEventListener
     public void onLowStock(LowStock event) {
-        log.warn("Low stock: product {} '{}' has {} left, threshold {}",
+        logger.warn("Low stock: product {} '{}' has {} left, threshold {}",
                 event.productId(), event.title(), event.quantity(), event.threshold());
     }
 

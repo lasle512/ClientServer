@@ -9,6 +9,8 @@ import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
@@ -18,6 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import lombok.RequiredArgsConstructor;
+import ru.university.clothes.logging.TransactionLog;
 import ru.university.clothes.dto.ReportData;
 import ru.university.clothes.dto.ReportSummary;
 import ru.university.clothes.dto.StockReportRow;
@@ -36,6 +39,7 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 @RequiredArgsConstructor
 public class ReportStore {
+    private static final Logger logger = LoggerFactory.getLogger(ReportStore.class);
     private static final TypeReference<List<StockReportRow>> ROWS_TYPE = new TypeReference<>() {};
 
     private final StockReportRepository reports;
@@ -48,7 +52,11 @@ public class ReportStore {
     @Transactional
     public ReportSummary request(StockReportType type, LocalDate from, LocalDate to,
                                  LocalDateTime cutoff, String scheduleKey) {
-        return summary(reports.saveAndFlush(new StockReport(type, from, to, cutoff, scheduleKey)));
+        ReportSummary requested = summary(reports.saveAndFlush(new StockReport(type, from, to, cutoff, scheduleKey)));
+        TransactionLog.afterCommit(() -> logger.info(
+                "Stock report requested: reportId={} type={} from={} to={} cutoff={}",
+                requested.reportId(), type, from, to, cutoff));
+        return requested;
     }
 
     @Transactional(readOnly = true)
@@ -89,6 +97,9 @@ public class ReportStore {
                     opening, received, issued, balance, minimum, status));
         }
         report.complete(LocalDateTime.now(clock), json.writeValueAsString(rows));
+        TransactionLog.afterCommit(() -> logger.info(
+                "Stock report generated: reportId={} type={} from={} to={} rows={}",
+                id, report.getType(), report.getPeriodFrom(), report.getPeriodTo(), rows.size()));
         return true;
     }
 
@@ -96,6 +107,8 @@ public class ReportStore {
     public boolean fail(String id) {
         return reports.findForUpdate(Long.valueOf(id)).filter(report -> report.getStatus() == Status.PENDING).map(report -> {
             report.fail();
+            TransactionLog.afterCommit(() -> logger.warn("Stock report marked failed: reportId={} type={}",
+                    id, report.getType()));
             return true;
         }).orElse(false);
     }

@@ -3,6 +3,8 @@ package ru.university.clothes.service;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -11,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import lombok.RequiredArgsConstructor;
+import ru.university.clothes.logging.TransactionLog;
 import ru.university.clothes.dto.SaleItemResponse;
 import ru.university.clothes.dto.SaleRequest;
 import ru.university.clothes.dto.SaleResponse;
@@ -26,6 +29,7 @@ import ru.university.clothes.repository.spec.SaleSpecifications;
 @Service 
 @RequiredArgsConstructor
 public class SaleService {
+    private static final Logger logger = LoggerFactory.getLogger(SaleService.class);
 
     private final SaleRepository repository;
     private final StoreRepository storeRepository;
@@ -67,7 +71,12 @@ public class SaleService {
                 .priceAtSaleTime(item.getProduct().getPurchasePrice())
                 .build());
         }
-        return toResponse(repository.save(sale));
+        Sale saved = repository.save(sale);
+        SaleResponse response = toResponse(saved);
+        TransactionLog.afterCommit(() -> logger.info(
+                "Sale recorded: saleId={} storeId={} movementId={} items={} total={}",
+                saved.getId(), request.storeId(), movement.getId(), response.items().size(), response.total()));
+        return response;
     }
 
     private SaleResponse toResponse(Sale sale) {

@@ -10,13 +10,17 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import ru.university.clothes.dto.CsvImportResult;
 import ru.university.clothes.dto.CsvImportRowError;
 import ru.university.clothes.exception.InvalidFileException;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class EquipmentImportService {
@@ -65,8 +69,11 @@ public class EquipmentImportService {
                 }
             }
         } catch (IOException e) {
+            log.warn("Catalog CSV import interrupted: rowsProcessed={} imported={} failed={} errorType={}",
+                    total, imported, errors.size(), e.getClass().getSimpleName());
             throw new InvalidFileException("Не удалось прочитать CSV-файл: " + e.getMessage());
         }
+        log.info("Catalog CSV import finished: total={} imported={} failed={}", total, imported, errors.size());
         return new CsvImportResult(total, imported, total - imported, errors);
     }
 }
