@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import ru.university.clothes.dto.SupplierRequest;
 import ru.university.clothes.dto.SupplierResponse;
 import ru.university.clothes.model.Supplier;
@@ -14,16 +15,19 @@ import ru.university.clothes.repository.SupplierRepository;
 
 @Service 
 @RequiredArgsConstructor 
+@Slf4j
 public class SupplierService {
 
     private final SupplierRepository repository;
     private final ProductCatalogCache productCatalogCache;
 
     public List<SupplierResponse> findAll() {
+        log.debug("Fetching all suppliers");
         return repository.findAll().stream().map(this::toResponse).toList();
     }
 
     public SupplierResponse findById(Long id) {
+        log.debug("Fetching supplier: id={}", id);
         return toResponse(getEntity(id));
     }
 
@@ -32,7 +36,9 @@ public class SupplierService {
             .name(request.name())
             .contactInfo(request.contactInfo())
             .build();
-        return toResponse(repository.save(supplier));
+        Supplier saved = repository.save(supplier);
+        log.info("Supplier created: id={}, name={}", saved.getId(), saved.getName());
+        return toResponse(saved);
     }
 
     public SupplierResponse update(SupplierRequest request, Long id) {
@@ -40,17 +46,22 @@ public class SupplierService {
         supplier.setName(request.name());
         supplier.setContactInfo(request.contactInfo());
         Supplier saved = repository.save(supplier);
+        log.info("Supplier updated: id={}, name={}", saved.getId(), saved.getName());
         productCatalogCache.invalidate();
         return toResponse(saved);
     }
 
     public void delete(Long id) {
+        log.info("Deleting supplier: id={}", id);
         repository.delete(getEntity(id));
     }
 
     private Supplier getEntity(Long id) {
         return repository.findById(id).orElseThrow(
-            () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Supplier not found"));
+            () -> {
+                log.warn("Supplier not found: id={}", id);
+                return new ResponseStatusException(HttpStatus.NOT_FOUND, "Supplier not found");
+            });
     }
 
     private SupplierResponse toResponse(Supplier supplier) {

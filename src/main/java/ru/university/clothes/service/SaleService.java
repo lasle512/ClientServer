@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import ru.university.clothes.dto.SaleItemResponse;
 import ru.university.clothes.dto.SaleRequest;
 import ru.university.clothes.dto.SaleResponse;
@@ -25,6 +26,7 @@ import ru.university.clothes.repository.spec.SaleSpecifications;
 
 @Service 
 @RequiredArgsConstructor
+@Slf4j
 public class SaleService {
 
     private final SaleRepository repository;
@@ -33,14 +35,19 @@ public class SaleService {
 
     @Transactional (readOnly = true)
     public Page<SaleResponse> search(Long storeId, LocalDateTime from, LocalDateTime to, Pageable pageable) {
+        log.debug("Searching sales: storeId={}, from={}, to={}, page={}", storeId, from, to, pageable);
         return repository.findAll(SaleSpecifications.withFilter(storeId, from, to), pageable)
                         .map(this::toResponse);
     }
 
     @Transactional (readOnly = true)
     public SaleResponse findById(Long id) {
+        log.debug("Fetching sale: id={}", id);
         return toResponse(repository.findById(id).orElseThrow(
-            () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Sale not found")));
+            () -> {
+                log.warn("Sale not found: id={}", id);
+                return new ResponseStatusException(HttpStatus.NOT_FOUND, "Sale not found");
+            }));
     }
 
     /**
@@ -49,8 +56,13 @@ public class SaleService {
      */
     @Transactional
     public SaleResponse create(SaleRequest request, String username) {
+        log.info("Creating sale: storeId={}, cashier={}, positions={}, user={}",
+                request.storeId(), request.cashier(), request.items().size(), username);
         Store store = storeRepository.findById(request.storeId()).orElseThrow(
-            () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Store not found"));
+            () -> {
+                log.warn("Sale rejected: store not found, storeId={}", request.storeId());
+                return new ResponseStatusException(HttpStatus.NOT_FOUND, "Store not found");
+            });
 
         var movement = movements.record(StockMovementType.ISSUE, request.items().stream()
                 .map(item -> new StockMovementRequest.Item(item.productId(), item.quantity())).toList(), username);
@@ -67,7 +79,10 @@ public class SaleService {
                 .priceAtSaleTime(item.getProduct().getPurchasePrice())
                 .build());
         }
-        return toResponse(repository.save(sale));
+        Sale saved = repository.save(sale);
+        log.info("Sale created: id={}, storeId={}, positions={}, cashier={}",
+                saved.getId(), store.getId(), saved.getItems().size(), saved.getCashier());
+        return toResponse(saved);
     }
 
     private SaleResponse toResponse(Sale sale) {

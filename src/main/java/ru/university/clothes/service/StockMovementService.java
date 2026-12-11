@@ -46,13 +46,18 @@ public class StockMovementService {
 
     @Transactional
     public StockMovementResponse create(StockMovementRequest request, String username) {
+        log.info("Registering stock movement: type={}, positions={}, user={}",
+                request.type(), request.items().size(), username);
         return toResponse(record(request.type(), request.items(), username));
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
     public StockMovement record(StockMovementType type, List<StockMovementRequest.Item> items, String username) {
         User employee = users.findByUsername(username).orElseThrow(
-                () -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Employee account not found"));
+                () -> {
+                    log.warn("Stock movement rejected: employee account not found, username={}", username);
+                    return new ResponseStatusException(HttpStatus.FORBIDDEN, "Employee account not found");
+                });
         Map<Long, Long> quantities = new TreeMap<>();
         for (StockMovementRequest.Item item : items) {
             quantities.merge(item.productId(), (long) item.quantity(), Long::sum);
@@ -60,7 +65,10 @@ public class StockMovementService {
 
         ledgerLock.writing();
         List<Product> locked = quantities.keySet().stream().map(id -> products.findByIdForUpdate(id).orElseThrow(
-                () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found: " + id))).toList();
+                () -> {
+                    log.warn("Stock movement rejected: product not found, productId={}", id);
+                    return new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found: " + id);
+                })).toList();
         StockMovement movement = new StockMovement(type, LocalDateTime.now(clock), employee);
         for (Product product : locked) {
             long quantity = quantities.get(product.getId());
@@ -69,10 +77,13 @@ public class StockMovementService {
             long after = receipt ? before + quantity : before - quantity;
             if (after < 0 || after > Integer.MAX_VALUE) {
                 String message = after < 0 ? "Not enough stock for product " : "Stock limit exceeded for product ";
+                log.warn("Stock movement rejected: {}{} (type={}, in stock={}, requested={})",
+                        message, product.getId(), type, before, quantity);
                 throw new ResponseStatusException(HttpStatus.CONFLICT, message + product.getId());
             }
 
             product.setStockQuantity((int) after);
+            log.debug("Product {}: stock {} -> {}", product.getId(), before, after);
             if (receipt) {
                 product.setLastRestockedAt(movement.getOccurredAt().toLocalDate());
             } else if (before >= product.getMinStockQuantity() && after < product.getMinStockQuantity()) {
@@ -84,13 +95,18 @@ public class StockMovementService {
 
         StockMovement saved = movements.save(movement);
         cache.invalidate();
+        log.info("Stock movement saved: id={}, type={}, products={}, employee={}",
+                saved.getId(), type, locked.size(), username);
         return saved;
     }
 
     @Transactional(readOnly = true)
     public Page<StockMovementResponse> history(Long productId, StockMovementType type, LocalDateTime from,
                                                LocalDateTime to, Pageable pageable) {
+        log.debug("Fetching stock movement history: productId={}, type={}, from={}, to={}, page={}",
+                productId, type, from, to, pageable);
         if (from != null && to != null && !from.isBefore(to)) {
+            log.warn("Invalid history period: from={} is not before to={}", from, to);
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "from must be before to");
         }
         Specification<StockMovement> match = (root, query, cb) -> {

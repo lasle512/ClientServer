@@ -18,6 +18,7 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import ru.university.clothes.config.StorageProperties;
 import ru.university.clothes.dto.ProductRequest;
 import ru.university.clothes.dto.ProductResponse;
@@ -34,6 +35,7 @@ import ru.university.clothes.storage.StorageService;
 
 @Service 
 @RequiredArgsConstructor
+@Slf4j
 public class ClothesService {
 
     private final ProductRepository repository;
@@ -54,6 +56,8 @@ public class ClothesService {
         Integer stockQuantity,
         Pageable pageable
     ) {
+        log.debug("Searching products: categoryId={}, supplierId={}, lowStock={}, title={}, stockQuantity={}, page={}",
+                categoryId, supplierId, lowStock, title, stockQuantity, pageable);
         return repository.findAll(
                 ClothesSpecifications.withFilter(categoryId, supplierId, lowStock, stockQuantity, title, photoUrl), pageable)
                 .map(this::toResponse);
@@ -63,6 +67,7 @@ public class ClothesService {
             condition = "!T(org.springframework.transaction.support.TransactionSynchronizationManager).isActualTransactionActive()")
     @Transactional(readOnly = true)
     public List<ProductResponse> findAvailable() {
+        log.debug("Loading available products from DB (cache miss)");
         return repository.findAll(ClothesSpecifications.inStock(), Sort.by("title")).stream()
                 .map(this::toResponse)
                 .toList();
@@ -70,6 +75,7 @@ public class ClothesService {
 
     @Transactional (readOnly = true)
     public ProductResponse findById(Long id) {
+        log.debug("Fetching product: id={}", id);
         return toResponse(getEntity(id));
     }
 
@@ -85,6 +91,8 @@ public class ClothesService {
             .build();
 
         Product saved = repository.save(product);
+        log.info("Product created: id={}, title={}, categoryId={}, supplierId={}",
+                saved.getId(), saved.getTitle(), request.categoryId(), request.supplierId());
         productCatalogCache.invalidate();
         return toResponse(saved);
     }
@@ -99,6 +107,7 @@ public class ClothesService {
         product.setMinStockQuantity(request.minStockQuantity());
 
         Product saved = repository.save(product);
+        log.info("Product updated: id={}, title={}", saved.getId(), saved.getTitle());
         productCatalogCache.invalidate();
         return toResponse(saved);
     }
@@ -107,9 +116,11 @@ public class ClothesService {
     public void delete(Long id) {
         Product product = getLockedEntity(id);
         if (movements.existsByProductId(id)) {
+            log.warn("Product deletion rejected: product has stock movement history, id={}", id);
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Product has stock movement history");
         }
         repository.delete(product);
+        log.info("Product deleted: id={}, title={}", id, product.getTitle());
         productCatalogCache.invalidate();
     }
 
@@ -118,6 +129,7 @@ public class ClothesService {
         Product product = getLockedEntity(id);
         String url = storageService.store(StorageProperties.PRODUCT_PHOTOS_DIRECTORY, file);
         product.setPhotoUrl(url);
+        log.info("Product photo uploaded: id={}, url={}, size={} bytes", id, url, file.getSize());
         productCatalogCache.invalidate();
         return url;
     }
@@ -125,6 +137,7 @@ public class ClothesService {
     @Transactional(readOnly = true)
     public StockForecastResponse forecast(Long id, int days) {
         if (days < 1 || days > 365) {
+            log.warn("Stock forecast rejected: days={} is out of range 1..365, productId={}", days, id);
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "days must be between 1 and 365");
         }
         Product product = getEntity(id);
@@ -138,27 +151,41 @@ public class ClothesService {
             long daysUntilStockout = ((long) product.getStockQuantity() * days - 1) / issued + 1;
             stockout = today.plusDays(daysUntilStockout);
         }
+        log.debug("Stock forecast: productId={}, stock={}, days={}, issued={}, stockoutDate={}",
+                id, product.getStockQuantity(), days, issued, stockout);
         return new StockForecastResponse(id, product.getStockQuantity(), days, issued, dailyRate, stockout);
     }
 
     private Product getEntity(Long id) {
         return repository.findById(id).orElseThrow(
-            () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
+            () -> {
+                log.warn("Product not found: id={}", id);
+                return new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found");
+            });
     }
 
     private Product getLockedEntity(Long id) {
         return repository.findByIdForUpdate(id).orElseThrow(
-                () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
+                () -> {
+                    log.warn("Product not found: id={}", id);
+                    return new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found");
+                });
     }
 
     private Category getCategory(Long id) {
         return categoryRepository.findById(id).orElseThrow(
-            () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Category not found"));
+            () -> {
+                log.warn("Category not found: id={}", id);
+                return new ResponseStatusException(HttpStatus.NOT_FOUND, "Category not found");
+            });
     }
 
     private Supplier getSupplier(Long id) {
         return supplierRepository.findById(id).orElseThrow(
-            () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Supplier not found"));
+            () -> {
+                log.warn("Supplier not found: id={}", id);
+                return new ResponseStatusException(HttpStatus.NOT_FOUND, "Supplier not found");
+            });
     }
 
     private ProductResponse toResponse(Product product) {
