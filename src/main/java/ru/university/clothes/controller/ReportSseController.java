@@ -36,15 +36,26 @@ public class ReportSseController {
     public SseEmitter subscribe() {
         SseEmitter emitter = new SseEmitter(0L);
         emitters.add(emitter);
+        log.info("SSE client subscribed to report notifications, subscribers={}", emitters.size());
 
-        emitter.onCompletion(() -> emitters.remove(emitter));
-        emitter.onTimeout(() -> emitters.remove(emitter));
-        emitter.onError(e -> emitters.remove(emitter));
+        emitter.onCompletion(() -> {
+            emitters.remove(emitter);
+            log.debug("SSE connection completed, subscribers={}", emitters.size());
+        });
+        emitter.onTimeout(() -> {
+            emitters.remove(emitter);
+            log.debug("SSE connection timed out, subscribers={}", emitters.size());
+        });
+        emitter.onError(e -> {
+            emitters.remove(emitter);
+            log.debug("SSE connection error: {}, subscribers={}", e.toString(), emitters.size());
+        });
 
         try {
             // сразу отправляем событие, чтобы соединение считалось открытым
             emitter.send(SseEmitter.event().name("connected").data("ok"));
         } catch (IOException e) {
+            log.warn("Failed to send initial SSE event: {}", e.getMessage());
             emitters.remove(emitter);
         }
         return emitter;
@@ -67,10 +78,13 @@ public class ReportSseController {
             return;
         }
 
+        log.info("Report {} finished with status {}: notifying {} SSE subscriber(s)",
+                event.reportId(), event.status(), emitters.size());
         for (SseEmitter emitter : emitters) {
             try {
                 emitter.send(SseEmitter.event().id(event.reportId()).name(name).data(payload));
             } catch (Exception e) {
+                log.debug("SSE subscriber unreachable, removing: {}", e.toString());
                 emitters.remove(emitter);
             }
         }

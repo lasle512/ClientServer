@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import ru.university.clothes.dto.StockMovementRequest;
 import ru.university.clothes.dto.StockMovementResponse;
 import ru.university.clothes.model.StockMovementType;
@@ -28,12 +29,14 @@ import ru.university.clothes.service.StockMovementService;
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/api/stock-movements")
+@Slf4j
 public class StockMovementController {
     private final StockMovementService service;
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public StockMovementResponse create(@Valid @RequestBody StockMovementRequest request, Principal principal) {
+        log.debug("POST /api/stock-movements: user={}", principal.getName());
         return service.create(request, principal.getName());
     }
 
@@ -45,6 +48,8 @@ public class StockMovementController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,
             @ParameterObject @PageableDefault(size = 20, sort = {"occurredAt", "id"}, direction = Sort.Direction.DESC)
             Pageable pageable) {
+        log.debug("GET /api/stock-movements: productId={}, type={}, from={}, to={}, page={}",
+                productId, type, from, to, pageable);
         return service.history(productId, type, from, to, pageable);
     }
 }

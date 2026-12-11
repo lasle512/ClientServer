@@ -31,6 +31,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import ru.university.clothes.dto.ReportData;
 import ru.university.clothes.dto.ReportSummary;
 import ru.university.clothes.dto.ReportRequestedEvent;
@@ -45,6 +46,7 @@ import ru.university.clothes.report.StockReportWorkbook;
 @RequiredArgsConstructor
 @Tag(name = "Складские отчёты")
 @SecurityRequirement(name = "sessionCookie")
+@Slf4j
 public class ReportController {
     private static final String XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
@@ -60,10 +62,12 @@ public class ReportController {
             content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = ReportSummary.class)))
     @PostMapping
     public ResponseEntity<ReportSummary> request(@RequestParam(defaultValue = "STOCK_LEVELS") StockReportType type) {
+        log.info("Manual report requested: type={}", type);
         LocalDateTime now = LocalDateTime.now(clock);
         ReportPeriod period = ReportPeriod.forType(type, now);
         ReportSummary report = store.request(type, period.from(), period.to(), period.cutoff(), null);
         publisher.publishEvent(new ReportRequestedEvent(report.reportId(), now));
+        log.info("Report queued: reportId={}, type={}, period={}..{}", report.reportId(), type, period.from(), period.to());
         return ResponseEntity.accepted().body(report);
     }
 
@@ -75,6 +79,7 @@ public class ReportController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @ParameterObject @PageableDefault(size = 20, sort = {"periodTo", "id"}, direction = Sort.Direction.DESC)
             Pageable pageable) {
+        log.debug("GET /api/reports: type={}, from={}, to={}, page={}", type, from, to, pageable);
         return store.search(type, from, to, pageable);
     }
 
@@ -86,7 +91,9 @@ public class ReportController {
     @ApiResponse(responseCode = "404", description = "Отчёт с таким ID отсутствует")
     @GetMapping("/{id}")
     public ResponseEntity<ReportData> get(@PathVariable String id) {
+        log.debug("GET /api/reports/{}", id);
         ReportData report = find(id);
+        log.debug("Report {} status: {}", id, report.status());
         return report.status() == Status.PENDING ? ResponseEntity.accepted().body(report) : ResponseEntity.ok(report);
     }
 
@@ -96,13 +103,17 @@ public class ReportController {
     @ApiResponse(responseCode = "409", description = "Отчёт ещё не готов")
     @GetMapping("/{id}/export")
     public ResponseEntity<byte[]> export(@PathVariable String id, @RequestParam(defaultValue = "xlsx") String format) {
+        log.debug("GET /api/reports/{}/export?format={}", id, format);
         if (!"xlsx".equalsIgnoreCase(format)) {
+            log.warn("Report export rejected: unsupported format '{}', reportId={}", format, id);
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Supported report format: xlsx");
         }
         ReportData report = find(id);
         if (report.status() != Status.COMPLETED) {
+            log.warn("Report export rejected: report {} is not completed (status={})", id, report.status());
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Report is not completed");
         }
+        log.info("Exporting report to Excel: id={}, type={}, periodTo={}", id, report.type(), report.periodTo());
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType(XLSX))
                 .header(HttpHeaders.CONTENT_DISPOSITION,
@@ -113,8 +124,12 @@ public class ReportController {
     private ReportData find(String id) {
         try {
             return store.find(Long.parseLong(id)).orElseThrow(
-                    () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Report not found"));
+                    () -> {
+                        log.warn("Report not found: id={}", id);
+                        return new ResponseStatusException(HttpStatus.NOT_FOUND, "Report not found");
+                    });
         } catch (NumberFormatException e) {
+            log.warn("Invalid report id: '{}'", id);
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Report not found");
         }
     }

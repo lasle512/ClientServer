@@ -22,6 +22,7 @@ import io.swagger.v3.oas.annotations.security.SecurityScheme;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import ru.university.clothes.dto.ChangePasswordRequest;
 import ru.university.clothes.dto.LoginRequest;
 import ru.university.clothes.dto.LoginResponse;
@@ -34,6 +35,7 @@ import ru.university.clothes.service.AuthService;
 @RestController
 @RequestMapping("/api/auth")
 @RequiredArgsConstructor
+@Slf4j
 public class AuthenticationController {
     private final AuthService authService;
 
@@ -42,6 +44,7 @@ public class AuthenticationController {
     @ApiResponse(responseCode = "401", description = "Неверные учётные данные")
     @PostMapping("/login")
     public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest loginRequest) {
+        log.debug("POST /api/auth/login");
         return authService.login(loginRequest);
 
     }
@@ -52,6 +55,7 @@ public class AuthenticationController {
     @PostMapping("/refresh")
     public ResponseEntity<LoginResponse> refreshToken(
             @Parameter(hidden = true) @CookieValue(name = "refresh_token", required = false) String refreshToken) {
+        log.debug("POST /api/auth/refresh: refresh cookie present={}", refreshToken != null);
         return authService.refresh(refreshToken);
     }
 
@@ -60,6 +64,7 @@ public class AuthenticationController {
     @ApiResponse(responseCode = "401", description = "Неавторизованный доступ")
     @PostMapping("/logout")
     public ResponseEntity<LoginResponse> logout(Principal principal) {
+        log.debug("POST /api/auth/logout: user={}", principal.getName());
         return authService.logout(principal.getName());
     }
 
@@ -69,6 +74,7 @@ public class AuthenticationController {
     @PreAuthorize("isAuthenticated()")
     @GetMapping("/info")
     public ResponseEntity<UserLoggedDto> userLoggedInfo(Principal principal) {
+        log.debug("GET /api/auth/info: user={}", principal.getName());
         return ResponseEntity.ok(authService.getUserLoggedInfo(principal.getName()));
     }
 
@@ -77,6 +83,7 @@ public class AuthenticationController {
     @PreAuthorize("isAuthenticated()")
     @PutMapping("/change_password")
     public ResponseEntity<String> changePassword(@Valid @RequestBody ChangePasswordRequest request, Principal principal) {
+        log.debug("PUT /api/auth/change_password: user={}", principal.getName());
         return authService.changePassword(principal.getName(), request);
     }
 }
