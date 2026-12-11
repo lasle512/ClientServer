@@ -250,12 +250,6 @@ classDiagram
         -Long id
         -String address
     }
-    class Client {
-        -Long id
-        -String fullName
-        -String contactInfo
-        -Instant createdAt
-    }
     class Sale {
         -Long id
         -LocalDateTime soldAt
