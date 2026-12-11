@@ -328,7 +328,7 @@ classDiagram
     StockMovement --> StockMovementType
 
     StockReport --> StockReportType
-    StockReport +-- Status
+    StockReport --> Status
 ```
 
 </details>
