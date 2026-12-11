@@ -54,7 +54,7 @@ docker compose exec -T postgres psql -U clothes -d clothes < clothes.sql
 Для Windows PowerShell:
 
 ```powershell
-Get-Content clothes.sql | docker compose exec -T postgres psql -U clothes -d clothes
+psql -h localhost -p 5432 -U postgres -d clothes -v ON_ERROR_STOP=1 -f .\seed_products.sql
 ```
 
 > Если дамп не загружать, приложение само создаст пустые таблицы (`ddl-auto: update`). В этом случае демо-товары можно добавить скриптом `seed_products.sql`, но пользователей и роли придётся создавать вручную.
@@ -356,4 +356,21 @@ classDiagram
 
 ## Выводы по работе
 
-_Добавьте свои выводы: что реализовано, какие трудности были, что можно улучшить._
+Реализовано
+
+- Вход по пользователям:
+  - admin
+  - manager
+  - user
+- Тесты по всем сервисам и контроллерам
+- REST по всем сущностям
+- Ввод данных через csv таблицу
+- Добавление фото к товарам
+- Отчёты:
+  - Найти все отчёты
+  - Начать создание отчёта: STOCK_LEVELS, STOCK_MOVEMENT, NO_ISSUES
+  - Скачивание отчёта в Excel
+  - Автоматическое создание отчётов
+- Логирование: - Успешная аутентификация пользователя - Отчётов
+  Что можно добавить
+- Интерфейс - сейчас весь сайт это автоматически сгенерированная страница SwaggerUI для работы со всеми сущностями
