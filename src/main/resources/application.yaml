@@ -43,3 +43,6 @@ app:
         day: 7
         second: 604800
       cookie_name: refresh_token
+logging:
+  level:
+    ru.university.clothes: DEBUG
