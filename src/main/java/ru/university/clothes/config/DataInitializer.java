@@ -37,25 +37,39 @@ public class DataInitializer implements ApplicationRunner {
     }
 
     private void createPermissionsIfNotExists() {
-        if (permissionRepository.count() == 0) {
-            permissionRepository.saveAll(List.of(
-                    Permission.builder().permission("clothes").operation("read").build(),
-                    Permission.builder().permission("clothes").operation("write").build(),
-                    Permission.builder().permission("clothes").operation("delete").build()));
+        List<String[]> defaults = List.of(
+                new String[]{"clothes", "read"},
+                new String[]{"clothes", "write"},
+                new String[]{"clothes", "delete"}
+                // новый permission добавлять сюда, например:
+                // new String[]{"users", "read"}
+        );
+        for (String[] p : defaults) {
+            if (permissionRepository.findByPermissionAndOperation(p[0], p[1]).isEmpty()) {
+                permissionRepository.save(Permission.builder()
+                        .permission(p[0])
+                        .operation(p[1])
+                        .build());
+            }
         }
     }
 
     private void createRolesIfNotExists() {
-        if (roleRepository.count() == 0) {
-            Permission read = permissionRepository.findByPermissionAndOperation("clothes", "read").orElseThrow();
-            Permission write = permissionRepository.findByPermissionAndOperation("clothes", "write").orElseThrow();
-            Permission delete = permissionRepository.findByPermissionAndOperation("clothes", "delete").orElseThrow();
-            roleRepository.saveAll(List.of(
-                    Role.builder().title("USER").permissions(new HashSet<>(Set.of(read))).build(),
-                    Role.builder().title("MANAGER").permissions(new HashSet<>(Set.of(read, write))).build(),
-                    Role.builder().title("MODERATOR").build(),
-                    Role.builder().title("ADMIN").permissions(new HashSet<>(Set.of(read, write, delete))).build()));
-        }
+        Permission read = permissionRepository.findByPermissionAndOperation("clothes", "read").orElseThrow();
+        Permission write = permissionRepository.findByPermissionAndOperation("clothes", "write").orElseThrow();
+        Permission delete = permissionRepository.findByPermissionAndOperation("clothes", "delete").orElseThrow();
+
+        ensureRole("USER", Set.of(read));
+        ensureRole("MANAGER", Set.of(read, write));
+        ensureRole("MODERATOR", Set.of());
+        ensureRole("ADMIN", Set.of(read, write, delete));
+    }
+
+    private void ensureRole(String title, Set<Permission> permissions) {
+        Role role = roleRepository.findByTitle(title)
+                .orElseGet(() -> Role.builder().title(title).build());
+        role.getPermissions().addAll(permissions);
+        roleRepository.save(role);
     }
 
     private void createUsersIfNotExists() {

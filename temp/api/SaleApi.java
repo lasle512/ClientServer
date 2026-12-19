@@ -29,8 +29,8 @@ public interface SaleApi {
     @GetMapping()
     public Page<SaleResponse> getAll(
             @RequestParam(required = false) Long storeId,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,
+            @RequestParam(required = false) @DateTimeFormat(pattern = "dd.MM.yyyy") LocalDateTime from,
+            @RequestParam(required = false) @DateTimeFormat(pattern = "dd.MM.yyyy") LocalDateTime to,
             @ParameterObject @PageableDefault(size = 20, sort = "soldAt", direction = Sort.Direction.DESC) Pageable pageable);
 
     @GetMapping("/{id}")

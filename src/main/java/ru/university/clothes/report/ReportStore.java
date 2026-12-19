@@ -12,6 +12,7 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
@@ -20,15 +21,17 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import lombok.RequiredArgsConstructor;
-import ru.university.clothes.logging.TransactionLog;
 import ru.university.clothes.dto.ReportData;
 import ru.university.clothes.dto.ReportSummary;
 import ru.university.clothes.dto.StockReportRow;
 import ru.university.clothes.dto.StockReportRow.StockStatus;
+import ru.university.clothes.dto.TopProductRow;
+import ru.university.clothes.logging.TransactionLog;
 import ru.university.clothes.model.StockReport;
 import ru.university.clothes.model.StockReport.Status;
 import ru.university.clothes.model.StockReportType;
 import ru.university.clothes.repository.ProductRepository;
+import ru.university.clothes.repository.SaleItemRepository;
 import ru.university.clothes.repository.StockLedgerLock;
 import ru.university.clothes.repository.StockMovementItemRepository;
 import ru.university.clothes.repository.StockMovementItemRepository.Totals;
@@ -41,6 +44,7 @@ import tools.jackson.databind.ObjectMapper;
 public class ReportStore {
     private static final Logger logger = LoggerFactory.getLogger(ReportStore.class);
     private static final TypeReference<List<StockReportRow>> ROWS_TYPE = new TypeReference<>() {};
+    private static final TypeReference<List<TopProductRow>> TOP_ROWS_TYPE = new TypeReference<>() {};
 
     private final StockReportRepository reports;
     private final StockMovementItemRepository items;
@@ -48,6 +52,7 @@ public class ReportStore {
     private final ObjectMapper json;
     private final Clock clock;
     private final StockLedgerLock ledgerLock;
+    private final SaleItemRepository saleItems;
 
     @Transactional
     public ReportSummary request(StockReportType type, LocalDate from, LocalDate to,
@@ -74,6 +79,9 @@ public class ReportStore {
         StockReport report = reports.findForUpdate(Long.valueOf(id)).orElseThrow();
         if (report.getStatus() != Status.PENDING) {
             return false;
+        }
+        if (report.getType() == StockReportType.TOP_PRODUCTS) {
+        return generateTopProducts(report);
         }
 
         ledgerLock.snapshot();
@@ -116,9 +124,18 @@ public class ReportStore {
     @Transactional(readOnly = true)
     public Optional<ReportData> find(long id) {
         return reports.findById(id).map(report -> {
-            List<StockReportRow> rows = report.getRows() == null ? List.of() : json.readValue(report.getRows(), ROWS_TYPE);
-            return new ReportData(report.getId().toString(), report.getStatus(), report.getType(), report.getPeriodFrom(),
-                    report.getPeriodTo(), report.getGeneratedAt(), rows.size(), rows);
+            boolean top = report.getType() == StockReportType.TOP_PRODUCTS;
+            boolean empty = report.getRows() == null;
+
+            List<StockReportRow> stockRows = top ? null
+                    : empty ? List.of() : json.readValue(report.getRows(), ROWS_TYPE);
+            List<TopProductRow> topRows = !top ? null
+                    : empty ? List.of() : json.readValue(report.getRows(), TOP_ROWS_TYPE);
+
+            int total = top ? topRows.size() : stockRows.size();
+            return new ReportData(report.getId().toString(), report.getStatus(), report.getType(),
+                    report.getPeriodFrom(), report.getPeriodTo(), report.getGeneratedAt(),
+                    total, stockRows, topRows);
         });
     }
 
@@ -137,5 +154,19 @@ public class ReportStore {
     private static ReportSummary summary(StockReport report) {
         return new ReportSummary(report.getId().toString(), report.getStatus(), report.getType(), report.getPeriodFrom(),
                 report.getPeriodTo(), report.getGeneratedAt());
+    }
+
+    private boolean generateTopProducts(StockReport report) {
+    List<TopProductRow> rows = saleItems.topProducts(
+                    report.getPeriodFrom().atStartOfDay(), report.getCutoff(), PageRequest.of(0, 10))
+            .stream()
+            .map(p -> new TopProductRow(p.getProductId(), p.getTitle(), p.getCategory(),
+                    p.getUnitsSold(), p.getRevenue()))
+            .toList();
+    report.complete(LocalDateTime.now(clock), json.writeValueAsString(rows));
+    TransactionLog.afterCommit(() -> logger.info(
+            "Top products report generated: reportId={} from={} to={} rows={}",
+            report.getId(), report.getPeriodFrom(), report.getPeriodTo(), rows.size()));
+    return true;
     }
 }

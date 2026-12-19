@@ -24,6 +24,7 @@ import lombok.Setter;
 @NoArgsConstructor
 @AllArgsConstructor
 @Builder
+@EqualsAndHashCode(onlyExplicitlyIncluded = true)
 public class Permission implements GrantedAuthority {
 
     @Id
@@ -43,5 +44,4 @@ public class Permission implements GrantedAuthority {
                 permission.toUpperCase(),
                 operation.toUpperCase());
     }
-
 }

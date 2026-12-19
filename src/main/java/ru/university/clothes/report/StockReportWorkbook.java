@@ -12,6 +12,7 @@ import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamWriter;
 
 import ru.university.clothes.dto.ReportData;
+import ru.university.clothes.model.StockReportType;
 
 public final class StockReportWorkbook {
     private static final String SHEET_NAMESPACE = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -52,11 +53,20 @@ public final class StockReportWorkbook {
             sheet.writeDefaultNamespace(SHEET_NAMESPACE);
             sheet.writeStartElement("sheetData");
             row(sheet, report.type().name(), "С", report.periodFrom().toString(), "По", report.periodTo().toString());
-            row(sheet, "ID", "Товар", "Категория", "Начальный остаток", "Поступило", "Выдано",
-                    "Конечный остаток", "Порог", "Статус");
-            for (var item : report.products()) {
-                row(sheet, item.productId(), item.title(), item.category(), item.openingStock(), item.received(),
-                        item.issued(), item.stockQuantity(), item.minStockQuantity(), item.stockStatus().name());
+            if (report.type() == StockReportType.TOP_PRODUCTS) {
+                row(sheet, "Место", "ID", "Товар", "Категория", "Продано, шт.", "Выручка");
+                int place = 1;
+                for (var item : report.topProducts()) {
+                    row(sheet, place++, item.productId(), item.title(), item.category(),
+                            item.unitsSold(), item.revenue());
+                }
+            } else {
+                row(sheet, "ID", "Товар", "Категория", "Начальный остаток", "Поступило", "Выдано",
+                        "Конечный остаток", "Порог", "Статус");
+                for (var item : report.products()) {
+                    row(sheet, item.productId(), item.title(), item.category(), item.openingStock(), item.received(),
+                            item.issued(), item.stockQuantity(), item.minStockQuantity(), item.stockStatus().name());
+                }
             }
             sheet.writeEndElement();
             sheet.writeEndElement();

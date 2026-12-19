@@ -55,16 +55,24 @@ public class ReportController {
     private final Clock clock;
 
     @Operation(summary = "Запустить отчёт вручную", description = """
-            STOCK_LEVELS — текущие остатки. STOCK_MOVEMENT — предыдущая календарная неделя.
-            NO_ISSUES — последние 30 завершённых дней. Проверьте готовность по reportId.
-            """)
+        STOCK_LEVELS — текущие остатки. STOCK_MOVEMENT — предыдущая календарная неделя.
+        NO_ISSUES — последние 30 завершённых дней.
+        TOP_PRODUCTS — топ-10 товаров по выручке; период from/to необязателен,
+        по умолчанию последние 30 завершённых дней. Проверьте готовность по reportId.
+        """)
     @ApiResponse(responseCode = "202", description = "Отчёт поставлен в очередь",
-            content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = ReportSummary.class)))
+        content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = ReportSummary.class)))
     @PostMapping
-    public ResponseEntity<ReportSummary> request(@RequestParam(defaultValue = "STOCK_LEVELS") StockReportType type) {
-        log.info("Manual report requested: type={}", type);
+    public ResponseEntity<ReportSummary> request(
+            @RequestParam(defaultValue = "STOCK_LEVELS") StockReportType type,
+            @RequestParam(required = false) @DateTimeFormat(pattern = "dd.MM.yyyy") LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(pattern = "dd.MM.yyyy") LocalDate to) {
+        log.info("Manual report requested: type={}, from={}, to={}", type, from, to);
         LocalDateTime now = LocalDateTime.now(clock);
-        ReportPeriod period = ReportPeriod.forType(type, now);
+        ReportPeriod period = ReportPeriod.forType(type, now, from, to);
+        if (period.from().isAfter(period.to())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "from must not be after to");
+        }
         ReportSummary report = store.request(type, period.from(), period.to(), period.cutoff(), null);
         publisher.publishEvent(new ReportRequestedEvent(report.reportId(), now));
         log.info("Report queued: reportId={}, type={}, period={}..{}", report.reportId(), type, period.from(), period.to());
@@ -75,8 +83,8 @@ public class ReportController {
     @GetMapping
     public Page<ReportSummary> list(
             @RequestParam(required = false) StockReportType type,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) @DateTimeFormat(pattern = "dd.MM.yyyy") LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(pattern = "dd.MM.yyyy") LocalDate to,
             @ParameterObject @PageableDefault(size = 20, sort = {"periodTo", "id"}, direction = Sort.Direction.DESC)
             Pageable pageable) {
         log.debug("GET /api/reports: type={}, from={}, to={}, page={}", type, from, to, pageable);
