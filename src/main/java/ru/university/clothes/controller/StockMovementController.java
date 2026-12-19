@@ -44,8 +44,8 @@ public class StockMovementController {
     public Page<StockMovementResponse> history(
             @RequestParam(required = false) Long productId,
             @RequestParam(required = false) StockMovementType type,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,
+            @RequestParam(required = false) @DateTimeFormat(pattern = "dd.MM.yyyy") LocalDateTime from,
+            @RequestParam(required = false) @DateTimeFormat(pattern = "dd.MM.yyyy") LocalDateTime to,
             @ParameterObject @PageableDefault(size = 20, sort = {"occurredAt", "id"}, direction = Sort.Direction.DESC)
             Pageable pageable) {
         log.debug("GET /api/stock-movements: productId={}, type={}, from={}, to={}, page={}",

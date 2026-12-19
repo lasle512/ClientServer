@@ -62,7 +62,7 @@ class ReportControllerTest {
     private static ReportData data(String id, Status status, StockReportType type) {
         var row = new StockReportRow(1L, "Coat", "Coats", 0, 5, 2, 3, 1, StockReportRow.StockStatus.IN_STOCK);
         return new ReportData(id, status, type, LocalDate.of(2026, 6, 3), LocalDate.of(2026, 6, 3),
-                null, 1, List.of(row));
+                null, 1, List.of(row), null);
     }
 
     // ---- POST /api/reports ----

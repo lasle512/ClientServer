@@ -38,7 +38,7 @@ class ReportSseControllerTest {
 
     private static ReportData completed(String id) {
         return new ReportData(id, Status.COMPLETED, StockReportType.STOCK_LEVELS,
-                LocalDate.of(2026, 6, 3), LocalDate.of(2026, 6, 3), null, 0, List.of());
+                LocalDate.of(2026, 6, 3), LocalDate.of(2026, 6, 3), null, 0, List.of(), null);
     }
 
     @Test
